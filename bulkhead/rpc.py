@@ -34,6 +34,7 @@ METHODS: dict[str, tuple[str, dict[str, Any]]] = {
     "net.status": ("net", {"net_action": "status"}),
     "net.apply": ("net", {"net_action": "apply"}),
     "net.verify": ("net", {"net_action": "verify"}),
+    "net.reconcile": ("net", {"net_action": "reconcile"}),
 }
 
 _DEFAULTS: dict[str, Any] = dict(

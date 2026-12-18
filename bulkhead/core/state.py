@@ -41,7 +41,16 @@ def reconcile_device(serial: str, users: list[dict[str, Any]]) -> dict[str, Any]
     state.setdefault("devices", {})
     dev = state["devices"].setdefault(serial, {})
     dev["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    dev["users"] = {str(u.get("id")): {"name": u.get("name"), "flags": u.get("flags"),
-                                      "running": u.get("running")} for u in users}
+    old_users = dev.get("users", {}) or {}
+    merged: dict[str, Any] = {}
+    for u in users:
+        uid = str(u.get("id"))
+        prev = old_users.get(uid, {}) or {}
+        entry = {"name": u.get("name"), "flags": u.get("flags"), "running": u.get("running")}
+        # Preserve desired per-container network profile across user-list rebuilds.
+        if prev.get("network"):
+            entry["network"] = prev["network"]
+        merged[uid] = entry
+    dev["users"] = merged
     save(state)
     return state

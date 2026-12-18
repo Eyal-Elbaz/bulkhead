@@ -126,7 +126,21 @@ def h_ws(args, cfg):
         port = int(wc.get("console_port") or 5554)
         logf = Path.home() / "android-lab" / "artifacts" / f"emulator-bulkhead-{avd}.log"
         info = workspace.launch_detached(avd, port, logf)
-        return info, f"launching {avd} on port {port} (pid {info['pid']}); wait for boot_completed then `bulkhead ps`."
+        if getattr(args, "wait", False):
+            ser = f"emulator-{port}"
+            a = Adb(find_adb(cfgmod.android_home(cfg)), ser)
+            a.wait_boot(240)
+            try:
+                a.root()
+            except Exception:
+                pass
+            a.wait_boot(120)
+            rec = network.reconcile_from_state(a, ser)
+            info["reconciled_uids"] = rec.get("uids")
+            return info, (f"{avd} booted on {ser}; re-applied bh_out offline rules for {rec.get('uids')}; "
+                          f"pid {info['pid']}.")
+        return info, (f"launching {avd} on port {port} (pid {info['pid']}); wait for boot_completed then "
+                      f"`bulkhead net reconcile` (or re-run `ws up --wait`) before launching offline containers.")
     if action == "down":
         adb, _, serial = resolve(args, cfg, name)
         out = workspace.emu_kill(adb)
@@ -139,10 +153,20 @@ def h_create(args, cfg):
     ws_name, cname = split_target(args.target)
     adb, _, serial = resolve(args, cfg, ws_name)
     res = container.create_user(adb, cname, ephemeral=getattr(args, "ephemeral", False))
-    state.reconcile_device(serial, container.list_users(adb))
+    users = container.list_users(adb)
+    state.reconcile_device(serial, users)
+    net = getattr(args, "net", None)
+    if net and res.get("id") is not None:
+        st = state.load()
+        umap = st.setdefault("devices", {}).setdefault(serial, {}).setdefault("users", {})
+        entry = umap.setdefault(str(res["id"]), {"name": res.get("user")})
+        entry["network"] = net
+        state.save(st)
+        res["network"] = net
     human = (f"container {res.get('user')} -> user id {res.get('id')} "
              f"({'already existed' if res.get('existing') else 'created'}"
-             f"{', ephemeral' if res.get('ephemeral') else ''}) on {serial}")
+             f"{', ephemeral' if res.get('ephemeral') else ''}"
+             f"{', net=' + net if net else ''}) on {serial}")
     return res, human
 
 
@@ -170,9 +194,12 @@ def h_add_app(args, cfg):
     return res, res.get("output") or f"added {args.spec} to {cname} (user {uid})"
 
 
+PROXY_LIKE_PROFILES = {"proxy", "burp", "mitmproxy", "killswitch"}
+
+
 def h_run(args, cfg):
     ws_name, cname = split_target(args.target)
-    adb, _, _ = resolve(args, cfg, ws_name)
+    adb, _, serial = resolve(args, cfg, ws_name)
     uid, _ = container.find_container(adb, cname)
     if uid is None:
         if getattr(args, "rm", False):
@@ -180,12 +207,51 @@ def h_run(args, cfg):
             uid = cr.get("id")
         if uid is None:
             raise AdbError(f"container {container.PREFIX}{cname} not found; bulkhead create {cname}")
+
+    # Resolve desired network profile: workspace config > state cache > direct.
+    profile = None
+    wscfg = cfgmod.workspace(cfg, ws_name) if ws_name else None
+    if wscfg:
+        profile = ((wscfg.get("containers", {}) or {}).get(cname, {}) or {}).get("network")
+    if not profile:
+        st = state.load()
+        uentry = (((st.get("devices", {}) or {}).get(serial, {}) or {})
+                  .get("users", {}) or {}).get(str(uid), {})
+        profile = uentry.get("network")
+    profile = (profile or "direct").lower()
+
+    # Fail closed: never launch a restricted container whose enforcement is unconfirmed.
+    if profile in PROXY_LIKE_PROFILES:
+        raise AdbError(
+            f"refusing to launch '{cname}': network profile '{profile}' per-UID proxy/killswitch "
+            f"enforcement is not available in this build (separate interception/CA spike). Set the "
+            f"container network to 'direct' or complete proxy/CA work; fail-closed.")
+    if profile == "offline":
+        ok, detail = network.confirm_offline(adb, uid)
+        if not ok:
+            raise AdbError(
+                f"refusing to launch '{cname}': offline profile NOT confirmed applied ({detail}). "
+                f"The emulator may have rebooted and lost runtime iptables state; run "
+                f"`bulkhead net reconcile` (or `ws up --wait`) to re-apply before launch.")
+
     res = container.launch_app(adb, uid, args.package)
     return res, (f"launched {args.package} in {container.PREFIX}{cname} (user {uid}) via {res.get('method')}; "
                  f"foreground user {res.get('foreground_user')}; ok={res.get('ok')}\n{res.get('output','')}")
 
 
 def h_net(args, cfg):
+    if getattr(args, "net_action", None) == "reconcile":
+        adb, _, serial = resolve(args, cfg, None)
+        try:
+            adb.root()
+        except Exception:
+            pass
+        adb.run(["wait-for-device"], timeout=60)
+        adb.wait_boot(timeout_s=180)
+        res = network.reconcile_from_state(adb, serial)
+        return res, (f"reconciled offline bh_out rules for {res.get('uids')} on {serial}\n"
+                     f"{res.get('output', '')[-600:]}")
+
     uid = getattr(args, "uid", None)
     adb = None
     if uid is None and getattr(args, "target", None):
@@ -264,8 +330,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("ps", aliases=["list", "status"], help="devices, workspaces and containers")
 
     wsp = sub.add_parser("ws", help="workspace (AVD) operations")
-    wsp.add_argument("ws_action", choices=["list", "up", "down", "create", "rm"])
+    wsp.add_argument("ws_action", choices=["list", "up", "down", "create", "rm", "reconcile"])
     wsp.add_argument("ws_name", nargs="?")
+    wsp.add_argument("--wait", action="store_true", help="after up: wait for boot, root, and re-apply network rules")
 
     cp = sub.add_parser("create", help="create a container (secondary user bh-<name>)")
     cp.add_argument("target", help="[<workspace>/]<container>")
@@ -284,8 +351,8 @@ def build_parser() -> argparse.ArgumentParser:
     runp = sub.add_parser("run", aliases=["launch"], help="start user, switch, launch an app")
     runp.add_argument("target"); runp.add_argument("package"); runp.add_argument("--rm", action="store_true")
 
-    netp = sub.add_parser("net", help="per-container network profiles (plan/apply/status/verify)")
-    netp.add_argument("net_action", choices=["plan", "apply", "status", "verify"])
+    netp = sub.add_parser("net", help="per-container network profiles (plan/apply/status/verify/reconcile)")
+    netp.add_argument("net_action", choices=["plan", "apply", "status", "verify", "reconcile"])
     netp.add_argument("target", nargs="?", help="[<ws>/]<container> (optional if --uid)")
     netp.add_argument("--profile", choices=["direct", "offline", "proxy"], default="direct")
     netp.add_argument("--uid", type=int, help="Android user id (offline plan without a device)")
