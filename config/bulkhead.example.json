@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "sdk": { "android_home": "auto", "env_file": "~/android-lab/env.sh" },
+  "resources": {
+    "max_parallel_avds": "auto",
+    "avd_ram_mb": 2048,
+    "host_reserve_mb": "auto",
+    "idle_stop_minutes": 30
+  },
+  "network_profiles": {
+    "direct": { "mode": "direct" },
+    "offline": { "mode": "offline" },
+    "burp": { "mode": "proxy", "host": "10.0.2.2", "port": 8080, "killswitch": true },
+    "mitmproxy": { "mode": "proxy", "host": "10.0.2.2", "port": 8081, "killswitch": true }
+  },
+  "images": {
+    "re-basic": {
+      "apps": [
+        { "source": "installed", "package": "com.android.settings" }
+      ]
+    }
+  },
+  "workspaces": {
+    "re-lab": {
+      "type": "re",
+      "avd": "wa-lab",
+      "system_image": "system-images;android-35;google_apis;x86_64",
+      "console_port": 5554,
+      "tools": { "frida": true, "system_ca": "~/certs/proxy-ca.pem" },
+      "containers": {
+        "acme-app-test": {
+          "image": "re-basic",
+          "network": "burp",
+          "apps": [
+            { "source": "apk", "path": "apks/acme.apk", "sha256": "REPLACE_WITH_SHA256" }
+          ],
+          "auto_start": false,
+          "notes": "Dynamic and static analysis of the Acme app (authorized test)."
+        }
+      }
+    },
+    "personal": {
+      "type": "personal",
+      "avd": "bh-personal",
+      "system_image": "system-images;android-35;google_apis_playstore;x86_64",
+      "console_port": 5556,
+      "containers": {}
+    }
+  }
+}

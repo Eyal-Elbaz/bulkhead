@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Bulkhead runtime / local state
+bulkhead.json
+logs/*
+!logs/.gitkeep
+apks/
+*.local.json
+state.json
+
+# Tauri / Node / Rust build output
+ui/node_modules/
+ui/dist/
+ui/src-tauri/target/
+
+# Editor / OS
+.DS_Store
+*.swp

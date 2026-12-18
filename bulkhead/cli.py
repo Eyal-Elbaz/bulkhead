@@ -1,0 +1,326 @@
+"""Bulkhead command-line interface. Thin argparse layer over bulkhead.core.
+
+Every command accepts --json. Targets are `<workspace>/<container>` or just `<container>`
+when a single emulator is online (ad-hoc mode against wa-lab). `bulkhead rpc` speaks
+newline-delimited JSON on stdin/stdout for the Tauri sidecar (logs go to stderr/file).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .core import apps, config as cfgmod, container, network, resources, state, workspace
+from .core.adb import Adb, AdbError, find_adb, find_emulator, list_devices
+from .core.log import get_logger
+
+log = get_logger("bulkhead.cli")
+
+
+# ---------- helpers ----------
+
+def split_target(target: str) -> tuple[str | None, str]:
+    if "/" in target:
+        ws, c = target.split("/", 1)
+        return (ws or None), c
+    return None, target
+
+
+def resolve(args, cfg: dict[str, Any], ws_name: str | None):
+    home = cfgmod.android_home(cfg)
+    adb_path = find_adb(home)
+    serial = getattr(args, "serial", None) or os.environ.get("ANDROID_SERIAL")
+    wscfg = cfgmod.workspace(cfg, ws_name) if ws_name else None
+    port = (wscfg or {}).get("console_port")
+    if not serial:
+        serial = workspace.resolve_serial(adb_path, port=port)
+    return Adb(adb_path, serial), adb_path, serial
+
+
+def cid_or_raise(adb: Adb, cname: str) -> int:
+    uid, _ = container.find_container(adb, cname)
+    if uid is None:
+        raise AdbError(f"container '{container.PREFIX}{cname}' not found; create it with: bulkhead create {cname}")
+    return uid
+
+
+def emit(result: dict[str, Any], human: str, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(result, indent=2, default=str))
+    else:
+        print(human)
+
+
+# ---------- command handlers: return (result_dict, human_str) ----------
+
+def h_doctor(args, cfg):
+    home = cfgmod.android_home(cfg)
+    adb_path = None
+    try:
+        adb_path = find_adb(home)
+    except AdbError:
+        pass
+    lim = resources.compute_limits(cfg, adb_path)
+    emu = find_emulator(home)
+    cfg_path = cfgmod.find_config(getattr(args, "config", None))
+    result = {"ok": True, "version": __version__, "android_home": str(home),
+              "adb": adb_path, "emulator": emu, "config": str(cfg_path) if cfg_path else None,
+              "limits": lim}
+    human = (
+        f"Bulkhead {__version__}\n"
+        f"  ANDROID_HOME : {home}\n"
+        f"  adb          : {adb_path or 'NOT FOUND'}\n"
+        f"  emulator     : {emu or 'NOT FOUND'}\n"
+        f"  config       : {cfg_path or '(none; using ad-hoc defaults)'}\n"
+        f"  host         : {lim['cores']} cores, {lim['mem_total_mb']} MB RAM "
+        f"({lim['mem_available_mb']} MB available), KVM={'yes' if lim['kvm'] else 'NO'}, "
+        f"disk {lim['disk_free_gb']} GB free\n"
+        f"  AVD budget   : ~{lim['avd_budget_mb']} MB/workspace (ram {lim['avd_ram_mb']}+{lim['avd_overhead_mb']} overhead), "
+        f"reserve {lim['host_reserve_mb']} MB\n"
+        f"  max parallel : {lim['max_parallel_avds']} AVDs; can start one now: "
+        f"{'yes' if lim['can_start_avd_now'] else 'NO (low available RAM)'}\n"
+        f"  devices      : {lim['online_devices'] or 'none online'}"
+    )
+    return result, human
+
+
+def h_ps(args, cfg):
+    adb, _, serial = resolve(args, cfg, None)
+    devs = []
+    lines = [f"{'SERIAL':<16} {'STATE':<8} CONTAINERS (secondary users)"]
+    for s, st in list_devices(adb.path):
+        users = []
+        if st == "device":
+            a = Adb(adb.path, s)
+            users = container.list_users(a)
+            state.reconcile_device(s, users)
+        devs.append({"serial": s, "state": st, "users": users})
+        names = ", ".join(f"{u['id']}:{u['name']}{'*' if u['running'] else ''}" for u in users) or "-"
+        lines.append(f"{s:<16} {st:<8} {names}")
+    return {"devices": devs}, "\n".join(lines)
+
+
+def h_ws(args, cfg):
+    action = args.ws_action
+    name = getattr(args, "ws_name", None)
+    if action == "list":
+        home = cfgmod.android_home(cfg)
+        emu = find_emulator(home)
+        avds = workspace.list_avds(emu)
+        online = list_devices(find_adb(home))
+        wscfg = cfg.get("workspaces", {}) or {}
+        lines = ["CONFIGURED WORKSPACES:"]
+        for wn, wc in wscfg.items():
+            lines.append(f"  {wn:<12} type={wc.get('type')} avd={wc.get('avd')} port={wc.get('console_port')}")
+        lines.append("AVDs on disk: " + (", ".join(avds) if avds else "(none)"))
+        lines.append("Online: " + (", ".join(f"{s}({st})" for s, st in online) if online else "(none)"))
+        return {"avds": avds, "online": online, "workspaces": list(wscfg)}, "\n".join(lines)
+    if action == "up":
+        wc = cfgmod.workspace(cfg, name) or {}
+        avd = wc.get("avd") or name
+        port = int(wc.get("console_port") or 5554)
+        logf = Path.home() / "android-lab" / "artifacts" / f"emulator-bulkhead-{avd}.log"
+        info = workspace.launch_detached(avd, port, logf)
+        return info, f"launching {avd} on port {port} (pid {info['pid']}); wait for boot_completed then `bulkhead ps`."
+    if action == "down":
+        adb, _, serial = resolve(args, cfg, name)
+        out = workspace.emu_kill(adb)
+        return {"serial": serial, **out}, f"emu kill sent to {serial}: {out.get('output','')}"
+    raise AdbError(f"`ws {action}` is not automated in the v1 CLI; use scripts/10_create_avds.sh / avdmanager, "
+                   f"then `bulkhead ws list`.")
+
+
+def h_create(args, cfg):
+    ws_name, cname = split_target(args.target)
+    adb, _, serial = resolve(args, cfg, ws_name)
+    res = container.create_user(adb, cname, ephemeral=getattr(args, "ephemeral", False))
+    state.reconcile_device(serial, container.list_users(adb))
+    human = (f"container {res.get('user')} -> user id {res.get('id')} "
+             f"({'already existed' if res.get('existing') else 'created'}"
+             f"{', ephemeral' if res.get('ephemeral') else ''}) on {serial}")
+    return res, human
+
+
+def h_rm(args, cfg):
+    ws_name, cname = split_target(args.target)
+    adb, _, serial = resolve(args, cfg, ws_name)
+    res = container.remove_container(adb, cname)
+    state.reconcile_device(serial, container.list_users(adb))
+    return res, res.get("output") or (f"removed {cname}" if res.get("ok") else res.get("error", "remove failed"))
+
+
+def h_stop(args, cfg):
+    ws_name, cname = split_target(args.target)
+    adb, _, _ = resolve(args, cfg, ws_name)
+    uid = cid_or_raise(adb, cname)
+    res = container.stop_user(adb, uid)
+    return res, f"stopped user {uid} ({container.PREFIX}{cname}): {res.get('output','')}"
+
+
+def h_add_app(args, cfg):
+    ws_name, cname = split_target(args.target)
+    adb, _, _ = resolve(args, cfg, ws_name)
+    uid = cid_or_raise(adb, cname)
+    res = apps.add_app(adb, uid, args.spec)
+    return res, res.get("output") or f"added {args.spec} to {cname} (user {uid})"
+
+
+def h_run(args, cfg):
+    ws_name, cname = split_target(args.target)
+    adb, _, _ = resolve(args, cfg, ws_name)
+    uid, _ = container.find_container(adb, cname)
+    if uid is None:
+        if getattr(args, "rm", False):
+            cr = container.create_user(adb, cname, ephemeral=True)
+            uid = cr.get("id")
+        if uid is None:
+            raise AdbError(f"container {container.PREFIX}{cname} not found; bulkhead create {cname}")
+    res = container.launch_app(adb, uid, args.package)
+    return res, (f"launched {args.package} in {container.PREFIX}{cname} (user {uid}) via {res.get('method')}; "
+                 f"foreground user {res.get('foreground_user')}; ok={res.get('ok')}\n{res.get('output','')}")
+
+
+def h_net(args, cfg):
+    uid = getattr(args, "uid", None)
+    adb = None
+    if uid is None and getattr(args, "target", None):
+        ws_name, cname = split_target(args.target)
+        adb, _, _ = resolve(args, cfg, ws_name)
+        uid, _ = container.find_container(adb, cname)
+    if uid is None:
+        raise AdbError("net needs --uid <androidUserId> or an online <ws>/<container> target")
+    prof = args.profile
+    if args.net_action == "verify":
+        if adb is None:
+            _ws, _cn = split_target(getattr(args, "target", "") or "")
+            adb, _, _ = resolve(args, cfg, _ws)
+        off_uid = uid
+        sib_uid = None
+        sib_t = getattr(args, "sibling", None)
+        if sib_t:
+            _sws, scn = split_target(sib_t)
+            if _sws:
+                sadb, _, _ = resolve(args, cfg, _sws)
+            else:
+                sadb = adb
+            sib_uid, _ = container.find_container(sadb, scn)
+            if sib_uid is None:
+                raise AdbError(f"sibling container '{scn}' not found")
+        rep = network.verify(adb, off_uid, sib_uid=sib_uid,
+                             package=getattr(args, "package", None) or "com.android.settings")
+        return rep, rep.get("human", "")
+    if args.net_action == "plan":
+        p = network.plan(uid, prof, host=getattr(args, "host", None), port=getattr(args, "port", None))
+        lines = list(p.get("iptables", []))
+        lines += [f"# emulator flag: {f}" for f in p.get("emulator_flags", [])]
+        lines += [f"# note: {n}" for n in p.get("notes", [])]
+        p["mutates_device"] = False
+        return p, "\n".join(lines) + "\n[plan only] apply with: bulkhead net apply <target> --profile " \
+                                     f"{prof} --confirm  (experimental; needs root + xt_owner)"
+    if args.net_action == "status":
+        if adb is None:
+            raise AdbError("net status needs an online <ws>/<container> target")
+        out = network.status(adb)
+        return {"ok": True, "uid": uid, "output": out}, out or "(no bh_out rules / iptables unavailable)"
+    # apply
+    if not getattr(args, "confirm", False):
+        raise AdbError("net apply mutates root iptables; re-run with --confirm "
+                       "(experimental; xt_owner/netd persistence unverified on this image)")
+    if adb is None:
+        ws_name, cname = split_target(getattr(args, "target", "") or "")
+        adb, _, _ = resolve(args, cfg, ws_name)
+    res = network.apply(adb, uid, prof, host=getattr(args, "host", None), port=getattr(args, "port", None))
+    return res, res.get("output", "applied")
+
+
+def h_rpc(args, cfg):
+    from . import rpc  # lazy: avoids cli<->rpc import cycle
+    rc = rpc.serve(cfg)
+    return {"rc": rc}, ""
+
+
+HANDLERS = {
+    "doctor": h_doctor, "ps": h_ps, "list": h_ps, "status": h_ps,
+    "ws": h_ws, "create": h_create, "rm": h_rm, "stop": h_stop,
+    "add-app": h_add_app, "run": h_run, "launch": h_run,
+    "net": h_net, "rpc": h_rpc,
+}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="bulkhead", description="Android per-app/workspace isolation manager")
+    p.add_argument("--json", action="store_true", help="machine-readable JSON output")
+    p.add_argument("--serial", help="adb serial (default: auto / ANDROID_SERIAL)")
+    p.add_argument("--config", help="path to bulkhead.json")
+    p.add_argument("-V", "--version", action="version", version=f"bulkhead {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("doctor", help="host/SDK/KVM/resource checks")
+    sub.add_parser("ps", aliases=["list", "status"], help="devices, workspaces and containers")
+
+    wsp = sub.add_parser("ws", help="workspace (AVD) operations")
+    wsp.add_argument("ws_action", choices=["list", "up", "down", "create", "rm"])
+    wsp.add_argument("ws_name", nargs="?")
+
+    cp = sub.add_parser("create", help="create a container (secondary user bh-<name>)")
+    cp.add_argument("target", help="[<workspace>/]<container>")
+    cp.add_argument("--ephemeral", action="store_true", help="disposable user removed on stop")
+    cp.add_argument("--image"); cp.add_argument("--net")
+
+    rp = sub.add_parser("rm", help="remove a container and its user")
+    rp.add_argument("target")
+
+    sp = sub.add_parser("stop", help="stop a container's user")
+    sp.add_argument("target")
+
+    ap = sub.add_parser("add-app", help="enable/install an app into a container")
+    ap.add_argument("target"); ap.add_argument("spec", help="installed:<pkg> | <pkg> | <file.apk>")
+
+    runp = sub.add_parser("run", aliases=["launch"], help="start user, switch, launch an app")
+    runp.add_argument("target"); runp.add_argument("package"); runp.add_argument("--rm", action="store_true")
+
+    netp = sub.add_parser("net", help="per-container network profiles (plan/apply/status/verify)")
+    netp.add_argument("net_action", choices=["plan", "apply", "status", "verify"])
+    netp.add_argument("target", nargs="?", help="[<ws>/]<container> (optional if --uid)")
+    netp.add_argument("--profile", choices=["direct", "offline", "proxy"], default="direct")
+    netp.add_argument("--uid", type=int, help="Android user id (offline plan without a device)")
+    netp.add_argument("--host"); netp.add_argument("--port", type=int)
+    netp.add_argument("--confirm", action="store_true", help="required to actually apply root iptables rules")
+    netp.add_argument("--sibling", help="[<ws>/]<container> direct-profile control for net verify")
+    netp.add_argument("--package", default="com.android.settings", help="launchable app used to generate traffic")
+
+    sub.add_parser("rpc", help="newline-delimited JSON-RPC on stdin/stdout (Tauri sidecar)")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    cfg, _ = cfgmod.load_config(getattr(args, "config", None))
+    try:
+        result, human = HANDLERS[args.cmd](args, cfg)
+        if args.cmd == "rpc":
+            return int(result.get("rc", 0))  # rpc already wrote JSONL to stdout
+        emit(result, human, args.json)
+        return 0 if result.get("ok", True) else 1
+    except AdbError as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(e)}, indent=2))
+        else:
+            print(f"error: {e}", file=sys.stderr)
+        return 2
+    except Exception as e:  # noqa: BLE001 - top-level CLI safety
+        log.exception("unhandled error")
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": repr(e)}, indent=2))
+        else:
+            print(f"error: {e!r}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
