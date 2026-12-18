@@ -161,7 +161,9 @@ def h_ws(args, cfg):
             except Exception:
                 pass
             a.wait_boot(120)
-            rec = network.reconcile_from_state(a, ser)
+            rec = network.reconcile_from_state(a, ser, cfg=cfg, ws_name=name)
+            if not rec.get("ok"):
+                raise AdbError(f"failed to reconcile offline rules on {ser}: {rec.get('failed_cmd')} {rec.get('output')}")
             info["reconciled_uids"] = rec.get("uids")
             return info, (f"{avd} booted on {ser}; re-applied bh_out offline rules for {rec.get('uids')}; "
                           f"pid {info['pid']}.")
@@ -177,22 +179,19 @@ def h_ws(args, cfg):
 
 def h_create(args, cfg):
     ws_name, cname = split_target(args.target)
+    raw_net = getattr(args, "net", None)
+    net = network.validate_profile(raw_net) if raw_net is not None else "direct"
     adb, _, serial = resolve(args, cfg, ws_name)
     res = container.create_user(adb, cname, ephemeral=getattr(args, "ephemeral", False))
     users = container.list_users(adb)
     state.reconcile_device(serial, users)
-    net = getattr(args, "net", None)
-    if net and res.get("id") is not None:
-        st = state.load()
-        umap = st.setdefault("devices", {}).setdefault(serial, {}).setdefault("users", {})
-        entry = umap.setdefault(str(res["id"]), {"name": res.get("user")})
-        entry["network"] = net
-        state.save(st)
+    if res.get("id") is not None:
+        state.set_user_network(serial, res["id"], res.get("user"), net)
         res["network"] = net
     human = (f"container {res.get('user')} -> user id {res.get('id')} "
              f"({'already existed' if res.get('existing') else 'created'}"
              f"{', ephemeral' if res.get('ephemeral') else ''}"
-             f"{', net=' + net if net else ''}) on {serial}")
+             f", net={net}) on {serial}")
     return res, human
 
 
@@ -234,17 +233,7 @@ def h_run(args, cfg):
         if uid is None:
             raise AdbError(f"container {container.PREFIX}{cname} not found; bulkhead create {cname}")
 
-    # Resolve desired network profile: workspace config > state cache > direct.
-    profile = None
-    wscfg = cfgmod.workspace(cfg, ws_name) if ws_name else None
-    if wscfg:
-        profile = ((wscfg.get("containers", {}) or {}).get(cname, {}) or {}).get("network")
-    if not profile:
-        st = state.load()
-        uentry = (((st.get("devices", {}) or {}).get(serial, {}) or {})
-                  .get("users", {}) or {}).get(str(uid), {})
-        profile = uentry.get("network")
-    profile = (profile or "direct").lower()
+    profile = network.resolve_profile(cfg, serial, uid, cname, ws_name=ws_name)
 
     # Fail closed: never launch a restricted container whose enforcement is unconfirmed.
     if profile in PROXY_LIKE_PROFILES:
@@ -274,7 +263,9 @@ def h_net(args, cfg):
             pass
         adb.run(["wait-for-device"], timeout=60)
         adb.wait_boot(timeout_s=180)
-        res = network.reconcile_from_state(adb, serial)
+        res = network.reconcile_from_state(adb, serial, cfg=cfg)
+        if not res.get("ok"):
+            raise AdbError(f"net reconcile failed on {serial}: {res.get('failed_cmd')} {res.get('output')}")
         return res, (f"reconciled offline bh_out rules for {res.get('uids')} on {serial}\n"
                      f"{res.get('output', '')[-600:]}")
 
@@ -393,14 +384,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    cfg, _ = cfgmod.load_config(getattr(args, "config", None))
     try:
+        cfg, _ = cfgmod.load_config(getattr(args, "config", None))
         result, human = HANDLERS[args.cmd](args, cfg)
         if args.cmd == "rpc":
             return int(result.get("rc", 0))  # rpc already wrote JSONL to stdout
         emit(result, human, args.json)
         return 0 if result.get("ok", True) else 1
-    except AdbError as e:
+    except (AdbError, cfgmod.ConfigError, ValueError) as e:
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "error": str(e)}, indent=2))
         else:

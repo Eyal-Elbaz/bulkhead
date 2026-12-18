@@ -1,6 +1,6 @@
 """Cached device/container state under ~/.local/state/bulkhead/state.json.
 
-The devices are the source of truth; this is only a name<->id/serial cache.
+The devices are the source of truth; this stores name/id/serial and desired network profile.
 """
 from __future__ import annotations
 
@@ -12,6 +12,10 @@ from typing import Any
 
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "bulkhead"
 STATE_FILE = STATE_DIR / "state.json"
+
+
+def user_key(uid: int | str, name: str | None) -> str:
+    return f"{uid}:{name or ''}"
 
 
 def load() -> dict[str, Any]:
@@ -26,14 +30,31 @@ def load() -> dict[str, Any]:
 
 
 def save(state: dict[str, Any]) -> None:
-    try:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = STATE_FILE.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(STATE_FILE)
-    except OSError:
-        # State cache is best-effort; never fail an operation over it.
-        pass
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+    tmp.replace(STATE_FILE)
+
+
+def set_user_network(serial: str, uid: int | str, name: str | None, profile: str) -> dict[str, Any]:
+    st = load()
+    umap = st.setdefault("devices", {}).setdefault(serial, {}).setdefault("users", {})
+    key = user_key(uid, name)
+    entry = umap.setdefault(key, {"id": int(uid), "name": name})
+    entry["id"] = int(uid)
+    entry["name"] = name
+    entry["network"] = profile
+    save(st)
+    return st
+
+
+def get_user_network(serial: str, uid: int | str, name: str | None) -> str | None:
+    st = load()
+    users = ((st.get("devices", {}) or {}).get(serial, {}) or {}).get("users", {}) or {}
+    entry = users.get(user_key(uid, name))
+    if isinstance(entry, dict):
+        return entry.get("network")
+    return None
 
 
 def reconcile_device(serial: str, users: list[dict[str, Any]]) -> dict[str, Any]:
@@ -44,13 +65,22 @@ def reconcile_device(serial: str, users: list[dict[str, Any]]) -> dict[str, Any]
     old_users = dev.get("users", {}) or {}
     merged: dict[str, Any] = {}
     for u in users:
-        uid = str(u.get("id"))
-        prev = old_users.get(uid, {}) or {}
-        entry = {"name": u.get("name"), "flags": u.get("flags"), "running": u.get("running")}
-        # Preserve desired per-container network profile across user-list rebuilds.
+        uid = int(u.get("id"))
+        uname = u.get("name")
+        key = user_key(uid, uname)
+        prev = old_users.get(key)
+        if not isinstance(prev, dict):
+            prev = {}
+        entry: dict[str, Any] = {
+            "id": uid,
+            "name": uname,
+            "flags": u.get("flags"),
+            "running": u.get("running"),
+        }
+        # Preserve desired per-container network profile only when (id, name) matches.
         if prev.get("network"):
             entry["network"] = prev["network"]
-        merged[uid] = entry
+        merged[key] = entry
     dev["users"] = merged
     save(state)
     return state

@@ -15,6 +15,10 @@ DEFAULT_CONFIG_SEARCH = [
 ]
 
 
+class ConfigError(ValueError):
+    """Raised when bulkhead.json is missing (explicit), unreadable, or invalid."""
+
+
 def _expand(p: str | os.PathLike[str]) -> Path:
     return Path(os.path.expandvars(os.path.expanduser(str(p))))
 
@@ -73,17 +77,40 @@ def find_config(explicit: str | None = None) -> Path | None:
 
 
 def load_config(explicit: str | None = None) -> tuple[dict[str, Any], Path | None]:
-    """Return (config, path). Missing file -> ({}, None); never raises for absent config."""
-    path = find_config(explicit)
+    """Return (config, path). Absent default config -> ({}, None); invalid config raises ConfigError."""
+    from .network import validate_profile
+
+    if explicit:
+        ep = _expand(explicit)
+        if not ep.exists():
+            raise ConfigError(f"config file not found: {ep}")
+        path: Path | None = ep
+    else:
+        path = find_config(None)
     if path is None:
         return {}, None
     try:
-        data = json.loads(path.read_text(errors="replace"))
-        if not isinstance(data, dict):
-            return {}, path
-        return data, path
-    except (OSError, json.JSONDecodeError):
-        return {}, path
+        raw = path.read_text(encoding="utf-8")
+    except OSError as e:
+        raise ConfigError(f"cannot read config {path}: {e}") from e
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"invalid JSON in {path} (line {e.lineno}, col {e.colno}): {e.msg}") from e
+    if not isinstance(data, dict):
+        raise ConfigError(f"invalid config {path}: top-level JSON value must be an object")
+    for ws_name, wc in (data.get("workspaces") or {}).items():
+        if not isinstance(wc, dict):
+            continue
+        for cname, cc in (wc.get("containers") or {}).items():
+            if isinstance(cc, dict) and cc.get("network") is not None:
+                try:
+                    validate_profile(cc["network"])
+                except ValueError as e:
+                    raise ConfigError(
+                        f"invalid config {path}: workspace {ws_name!r} container {cname!r}: {e}"
+                    ) from e
+    return data, path
 
 
 def workspace(cfg: dict[str, Any], name: str | None) -> dict[str, Any] | None:

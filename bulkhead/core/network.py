@@ -19,6 +19,44 @@ from .adb import Adb
 CHAIN = "bh_out"
 APP_MIN, APP_MAX = 10_000, 19_999
 ISO_MIN, ISO_MAX = 90_000, 99_999
+KNOWN_PROFILES = frozenset({"direct", "offline", "proxy", "burp", "mitmproxy", "killswitch"})
+
+
+def validate_profile(profile: str | None) -> str:
+    """Normalize and validate a container network profile name."""
+    norm = (profile or "direct").strip().lower()
+    if norm not in KNOWN_PROFILES:
+        raise ValueError(
+            f"unknown network profile {profile!r}; expected one of: {', '.join(sorted(KNOWN_PROFILES))}"
+        )
+    return norm
+
+
+def _find_workspace_for_serial(cfg: dict[str, Any] | None, serial: str,
+                               ws_name: str | None = None) -> dict[str, Any] | None:
+    workspaces = (cfg or {}).get("workspaces", {}) or {}
+    if ws_name:
+        wc = workspaces.get(ws_name)
+        return wc if isinstance(wc, dict) else None
+    for wc in workspaces.values():
+        if isinstance(wc, dict) and wc.get("console_port") is not None:
+            if f"emulator-{int(wc['console_port'])}" == serial:
+                return wc
+    return None
+
+
+def resolve_profile(cfg: dict[str, Any] | None, serial: str, uid: int | str,
+                    cname: str, ws_name: str | None = None) -> str:
+    """Resolve desired network profile: workspace config > state cache > direct."""
+    from . import state as _state
+
+    profile: str | None = None
+    wscfg = _find_workspace_for_serial(cfg, serial, ws_name=ws_name)
+    if wscfg:
+        profile = ((wscfg.get("containers", {}) or {}).get(cname, {}) or {}).get("network")
+    if not profile:
+        profile = _state.get_user_network(serial, uid, f"bh-{cname}")
+    return validate_profile(profile)
 
 
 def user_app_uid_range(user_id: int) -> tuple[int, int]:
@@ -48,7 +86,7 @@ def _iptables_cmds(user_id: int, profile: str, ipv6: bool) -> list[str]:
 
 
 def plan(user_id: int, profile: str, host: str | None = None, port: int | None = None) -> dict[str, Any]:
-    profile = (profile or "direct").lower()
+    profile = validate_profile(profile)
     iptables: list[str] = []
     for ipv6 in (False, True):
         iptables.extend(_iptables_cmds(user_id, profile, ipv6))
@@ -226,51 +264,72 @@ def verify(adb: Adb, off_uid: int, sib_uid: int | None = None,
 
 
 def confirm_offline(adb: Adb, uid: int) -> tuple[bool, str]:
-    """Fail-closed check: is the offline REJECT profile actually installed for uid?
-
-    Reads the live ruleset, not desired state. After a cold reboot the runtime
-    iptables state is gone, so this returns False until reconcile/ws-up re-applies.
-    """
+    """Fail-closed check: verify exact OUTPUT jump and REJECT rules via `iptables -C` (v4+v6)."""
     lo, hi = user_app_uid_range(uid)
-    _, out, _ = adb.shell(
-        f"iptables -S {CHAIN} 2>/dev/null; iptables -S OUTPUT 2>/dev/null", timeout=30)
-    rules = out or ""
-    jump = (f"OUTPUT -j {CHAIN}") in rules
-    reject = (f"--uid-owner {lo}-{hi}" in rules) and ("-j REJECT" in rules)
-    return (jump and reject), f"jump={jump} reject_owner_rule={reject} range={lo}-{hi}"
+    ilo, ihi = isolated_uid_range(uid)
+    checks: list[tuple[str, str]] = []
+    for ipt in ("iptables", "ip6tables"):
+        checks.append((f"{ipt} OUTPUT jump", f"{ipt} -C OUTPUT -j {CHAIN}"))
+        checks.append((f"{ipt} app REJECT", f"{ipt} -C {CHAIN} -m owner --uid-owner {lo}-{hi} -j REJECT"))
+        checks.append((f"{ipt} isolated REJECT", f"{ipt} -C {CHAIN} -m owner --uid-owner {ilo}-{ihi} -j REJECT"))
+    failed: list[str] = []
+    for label, cmd in checks:
+        rc, _, err = adb.shell(cmd, timeout=30)
+        if rc != 0:
+            failed.append(f"{label} (rc={rc}: {err})" if err else f"{label} (rc={rc})")
+    return (not failed), ("all v4+v6 -C checks passed" if not failed else "missing: " + "; ".join(failed))
 
 
 def reconcile_offline(adb: Adb, offline_uids: list[int]) -> dict[str, Any]:
-    """Idempotently (re)create bh_out and install offline REJECT rules for all uids.
+    """Idempotently (re)create bh_out and install offline REJECT rules for all uids (v4+v6).
 
-    One flush + rebuild for v4 and v6 so multiple containers do not flush each other.
-    This is the post-boot / `ws up` re-apply path; safe to run when rules already exist.
+    Runs each command individually and checks every exit code so no failure is masked.
     """
     uids = sorted({int(u) for u in offline_uids if u is not None})
-    lines: list[str] = []
+    cmds: list[str] = []
     for ipt in ("iptables", "ip6tables"):
-        lines.append(f"{ipt} -N {CHAIN} 2>/dev/null; "
-                     f"{ipt} -C OUTPUT -j {CHAIN} 2>/dev/null || {ipt} -I OUTPUT -j {CHAIN}")
-        lines.append(f"{ipt} -F {CHAIN}")
+        cmds.append(f"{ipt} -S {CHAIN} >/dev/null 2>&1 || {ipt} -N {CHAIN}")
+        cmds.append(f"{ipt} -C OUTPUT -j {CHAIN} 2>/dev/null || {ipt} -I OUTPUT -j {CHAIN}")
+        cmds.append(f"{ipt} -F {CHAIN}")
         for uid in uids:
             a, b = user_app_uid_range(uid)
             ia, ib = isolated_uid_range(uid)
-            lines.append(f"{ipt} -A {CHAIN} -m owner --uid-owner {a}-{b} -j REJECT")
-            lines.append(f"{ipt} -A {CHAIN} -m owner --uid-owner {ia}-{ib} -j REJECT")
-    rc, out, err = adb.shell(" ; ".join(lines), timeout=90)
-    return {"ok": rc == 0, "uids": uids, "rc": rc,
-            "output": ((out or "") + "\n" + (err or "")).strip(), "chain": status(adb)}
+            cmds.append(f"{ipt} -A {CHAIN} -m owner --uid-owner {a}-{b} -j REJECT")
+            cmds.append(f"{ipt} -A {CHAIN} -m owner --uid-owner {ia}-{ib} -j REJECT")
+    outputs: list[str] = []
+    for cmd in cmds:
+        rc, out, err = adb.shell(cmd, timeout=30)
+        msg = ((out or "") + "\n" + (err or "")).strip()
+        if msg:
+            outputs.append(msg)
+        if rc != 0:
+            return {"ok": False, "uids": uids, "rc": rc, "failed_cmd": cmd,
+                    "output": "\n".join(outputs), "chain": status(adb)}
+    return {"ok": True, "uids": uids, "rc": 0,
+            "output": "\n".join(outputs), "chain": status(adb)}
 
 
-def reconcile_from_state(adb: Adb, serial: str) -> dict[str, Any]:
-    """Re-apply offline rules for every state.json container with network=offline."""
+def reconcile_from_state(adb: Adb, serial: str, cfg: dict[str, Any] | None = None,
+                         ws_name: str | None = None) -> dict[str, Any]:
+    """Re-apply offline rules for every container whose resolved profile is offline."""
     from . import state as _state  # local import keeps any future cycle away
     st = _state.load()
     dev = (st.get("devices", {}) or {}).get(serial, {}) or {}
     users = dev.get("users", {}) or {}
-    uids = [int(k) for k, v in users.items()
-            if str((v or {}).get("network", "")).lower() == "offline" and str(k).isdigit()]
+    uids: list[int] = []
+    for key, v in users.items():
+        if not isinstance(v, dict):
+            continue
+        raw_id = v.get("id")
+        if raw_id is None and str(key).split(":", 1)[0].isdigit():
+            raw_id = int(str(key).split(":", 1)[0])
+        if raw_id is None or int(raw_id) == 0:
+            continue
+        uname = str(v.get("name") or "")
+        cname = uname[3:] if uname.startswith("bh-") else uname
+        if resolve_profile(cfg, serial, int(raw_id), cname, ws_name=ws_name) == "offline":
+            uids.append(int(raw_id))
     res = reconcile_offline(adb, uids)
     res["serial"] = serial
-    res["source"] = "state.json offline profiles"
+    res["source"] = "config + state.json offline profiles"
     return res
