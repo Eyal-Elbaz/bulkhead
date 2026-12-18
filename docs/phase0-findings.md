@@ -1,6 +1,6 @@
 # Bulkhead Phase 0 — feasibility findings
 
-Date: 2026-12-18 (Manjaro host, kernel 7.3.4-3-MANJARO, user `eyale`).
+Date: 2026-12-18 (Manjaro host).
 AVD: `wa-lab`, image `system-images;android-35;google_apis;x86_64` rev 9 (Google APIs, **not** Play Store), `userdebug`, `ro.debuggable=1`, `ro.build.type=userdebug`, ABI x86_64. `adb root` works (`uid=0(root) … context=u:r:su:s0`). KVM accel PASS. Raw log: `../logs/spike.log`; reproducible script: `../scripts/00_spike_verify.sh`.
 
 ## Verdict: GO — secondary-user container backend is scriptable headless

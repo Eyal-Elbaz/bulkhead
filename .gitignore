@@ -8,13 +8,23 @@ dist/
 .venv/
 venv/
 
-# Bulkhead runtime / local state
+# Bulkhead runtime / local state / private artifacts
 bulkhead.json
+config/*.local.json
+config/bulkhead.json
 logs/*
 !logs/.gitkeep
 apks/
 *.local.json
 state.json
+.env
+.env.*
+*.db
+*.sqlite*
+*.pem
+*.key
+*.crt
+*.bak
 
 # Tauri / Node / Rust build output
 ui/node_modules/
