@@ -104,8 +104,9 @@ function renderWorkspaces() {
   const devs = state.devices;
   const ws = state.workspaces;
   const cfgNames = ws?.workspaces || [];
+  const wsDetails = ws?.workspace_details || {};
   const avds = ws?.avds || [];
-  const online = new Set((ws?.online || []).map(([s]) => s));
+  const online = new Set((ws?.online || []).filter(([, st]) => st === "device").map(([s]) => s));
 
   el.innerHTML = `
     <div class="card">
@@ -130,7 +131,8 @@ function renderWorkspaces() {
       <h2>${esc(t("ws.configured"))}</h2>
       <hr class="sep"/>
       ${cfgNames.length ? `<ul class="plain">${cfgNames.map((n) => {
-        const up = [...online].some((s) => s.includes("555") );
+        const port = wsDetails[n]?.console_port;
+        const up = port != null && online.has("emulator-" + port);
         return `<li class="user-row"><span class="name">${esc(n)}</span>
           <span class="pill ${up ? "run" : ""}">${up ? esc(t("app.online")) : esc(t("app.offline"))}</span>
           <button data-act="ws-up" data-name="${esc(n)}">${ICONS.play}${esc(t("ws.up"))}</button>

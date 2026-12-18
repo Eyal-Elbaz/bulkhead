@@ -26,10 +26,11 @@ def resolve_serial(adb_path: str, port: int | None = None, serial_arg: str | Non
     if serial_arg:
         return serial_arg
     devs = [s for s, st in list_devices(adb_path) if st == "device"]
-    if port:
-        cand = f"emulator-{port}"
+    if port is not None:
+        cand = f"emulator-{int(port)}"
         if cand in devs:
             return cand
+        raise AdbError(f"workspace {cand} is not online (online: {', '.join(devs) or 'none'})")
     emus = sorted(s for s in devs if s.startswith("emulator-"))
     if len(devs) == 1:
         return devs[0]
@@ -37,8 +38,19 @@ def resolve_serial(adb_path: str, port: int | None = None, serial_arg: str | Non
         return emus[0]
     if devs:
         return devs[0]
-    raise AdbError("no online emulator/device; start a workspace with `bulkhead ws up <ws>` "
-                   "or boot wa-lab (see ~/android-lab/README.md)")
+    raise AdbError("no online emulator/device; start a workspace with `bulkhead ws up <ws>`")
+
+
+def verify_avd_name(adb: Adb, expected_avd: str) -> str:
+    """Verify via `adb emu avd name` that `adb.serial` is running `expected_avd`."""
+    rc, out, err = adb.run(["emu", "avd", "name"], timeout=15)
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip() and ln.strip() != "OK"]
+    actual = lines[0] if lines else ""
+    if rc != 0 or not actual:
+        raise AdbError(f"failed to query AVD name for {adb.serial}: {(out + ' ' + err).strip()}")
+    if actual != expected_avd:
+        raise AdbError(f"device {adb.serial} is running AVD {actual!r}, expected {expected_avd!r}")
+    return actual
 
 
 def emu_kill(adb: Adb) -> dict[str, Any]:

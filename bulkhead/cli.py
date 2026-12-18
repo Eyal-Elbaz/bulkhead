@@ -35,11 +35,21 @@ def resolve(args, cfg: dict[str, Any], ws_name: str | None):
     home = cfgmod.android_home(cfg)
     adb_path = find_adb(home)
     serial = getattr(args, "serial", None) or os.environ.get("ANDROID_SERIAL")
-    wscfg = cfgmod.workspace(cfg, ws_name) if ws_name else None
-    port = (wscfg or {}).get("console_port")
+    wscfg = None
+    port = None
+    if ws_name:
+        wscfg = cfgmod.workspace(cfg, ws_name)
+        if wscfg is None:
+            raise AdbError(f"unknown workspace: {ws_name!r}")
+        port = wscfg.get("console_port")
+        if port is None:
+            raise AdbError(f"workspace {ws_name!r} has no console_port configured")
     if not serial:
         serial = workspace.resolve_serial(adb_path, port=port)
-    return Adb(adb_path, serial), adb_path, serial
+    adb = Adb(adb_path, serial)
+    if wscfg and wscfg.get("avd"):
+        workspace.verify_avd_name(adb, str(wscfg["avd"]))
+    return adb, adb_path, serial
 
 
 def cid_or_raise(adb: Adb, cname: str) -> int:
@@ -119,9 +129,25 @@ def h_ws(args, cfg):
             lines.append(f"  {wn:<12} type={wc.get('type')} avd={wc.get('avd')} port={wc.get('console_port')}")
         lines.append("AVDs on disk: " + (", ".join(avds) if avds else "(none)"))
         lines.append("Online: " + (", ".join(f"{s}({st})" for s, st in online) if online else "(none)"))
-        return {"avds": avds, "online": online, "workspaces": list(wscfg)}, "\n".join(lines)
+        return {
+            "avds": avds,
+            "online": online,
+            "workspaces": list(wscfg),
+            "workspace_details": {
+                wn: {
+                    "type": wc.get("type"),
+                    "avd": wc.get("avd"),
+                    "console_port": wc.get("console_port"),
+                }
+                for wn, wc in wscfg.items()
+            },
+        }, "\n".join(lines)
     if action == "up":
-        wc = cfgmod.workspace(cfg, name) or {}
+        if not name:
+            raise AdbError("workspace name is required for `ws up`")
+        wc = cfgmod.workspace(cfg, name)
+        if wc is None:
+            raise AdbError(f"unknown workspace: {name!r}")
         avd = wc.get("avd") or name
         port = int(wc.get("console_port") or 5554)
         logf = Path.home() / "android-lab" / "artifacts" / f"emulator-bulkhead-{avd}.log"
