@@ -274,8 +274,9 @@ async function act(method, params, okMsg) {
     return r;
   } catch (e) {
     const msg = e?.message || String(e);
-    logLine(`${method} -> ${msg}`, "err");
-    setConn(false);
+    const isTimeout = msg.includes("timed out");
+    logLine(isTimeout ? `TIMEOUT: ${msg}` : `${method} -> ${msg}`, "err");
+    if (!isTimeout && msg.includes("sidecar")) setConn(false);
     throw e;
   }
 }

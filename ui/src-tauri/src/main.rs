@@ -6,7 +6,7 @@ mod sidecar;
 use std::sync::Arc;
 
 use sidecar::{supervise, Sidecar};
-use tauri::{RunEvent, State};
+use tauri::{Manager, RunEvent, State};
 use serde_json::Value;
 
 #[tauri::command]
@@ -30,7 +30,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![rpc])
         .setup(move |app| {
             let handle = app.handle().clone();
-            std::thread::spawn(move || supervise(setup_arc, handle));
+            let resource_dir = app.path().resource_dir().ok();
+            std::thread::spawn(move || supervise(setup_arc, handle, resource_dir));
             Ok(())
         })
         .build(tauri::generate_context!())
