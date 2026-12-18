@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import time
@@ -97,7 +98,7 @@ class Adb:
         return False
 
     def getprop(self, key: str) -> str:
-        _, out, _ = self.shell(f"getprop {key}", timeout=20)
+        _, out, _ = self.shell(f"getprop {shlex.quote(str(key))}", timeout=20)
         return out.strip()
 
     def emu_kill(self):

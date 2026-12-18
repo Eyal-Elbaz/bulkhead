@@ -2,12 +2,31 @@
 from __future__ import annotations
 
 import re
+import shlex
 import time
 from typing import Any
 
 from .adb import Adb
 
 PREFIX = "bh-"
+CONTAINER_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+PACKAGE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
+
+
+def validate_container_name(cname: str) -> str:
+    val = (cname or "").strip()
+    if not CONTAINER_NAME_RE.match(val):
+        raise ValueError(
+            f"invalid container name {cname!r}: must match ^[a-z0-9][a-z0-9_-]{{0,31}}$"
+        )
+    return val
+
+
+def validate_package_name(package: str) -> str:
+    val = (package or "").strip()
+    if not PACKAGE_NAME_RE.match(val):
+        raise ValueError(f"invalid Android package name {package!r}")
+    return val
 
 # UserInfo{10:bh-spike:400}   or   UserInfo{0:Owner:4c13} running
 _USER_RE = re.compile(r"UserInfo\{(\d+):([^:}]*):([0-9a-fA-F]+)\}\s*(\w+)?")
@@ -39,18 +58,18 @@ def get_current_user(adb: Adb) -> str:
 
 
 def user_state(adb: Adb, uid: int | str) -> str:
-    _, out, _ = adb.shell(f"am get-started-user-state {uid}", timeout=20)
+    _, out, _ = adb.shell(f"am get-started-user-state {shlex.quote(str(uid))}", timeout=20)
     return out.strip()
 
 
 def start_user(adb: Adb, uid: int | str, wait: bool = True) -> dict[str, Any]:
     flag = "-w " if wait else ""
-    rc, out, err = adb.shell(f"am start-user {flag}{uid}", timeout=45)
+    rc, out, err = adb.shell(f"am start-user {flag}{shlex.quote(str(uid))}", timeout=45)
     return {"rc": rc, "output": (out + "\n" + err).strip(), "state": user_state(adb, uid)}
 
 
 def switch_user(adb: Adb, uid: int | str) -> dict[str, Any]:
-    rc, out, err = adb.shell(f"am switch-user {uid}", timeout=30)
+    rc, out, err = adb.shell(f"am switch-user {shlex.quote(str(uid))}", timeout=30)
     time.sleep(1.5)
     return {"rc": rc, "output": (out + "\n" + err).strip(), "current": get_current_user(adb)}
 
@@ -81,7 +100,7 @@ def stop_user(adb: Adb, uid: int | str, timeout_s: float = 15.0,
     switched, clear = wait_not_current_user(adb, uid, timeout_s=timeout_s)
     rc, combined = 1, ""
     for attempt in range(retries):
-        rc, out, err = adb.shell(f"am stop-user {uid}", timeout=30)
+        rc, out, err = adb.shell(f"am stop-user {shlex.quote(str(uid))}", timeout=30)
         combined = (out + "\n" + err).strip()
         if "Can't stop current user" not in combined and "Switch failed" not in combined:
             break
@@ -104,7 +123,7 @@ def remove_user(adb: Adb, uid: int | str, retries: int = 4,
     """Remove a user with bounded retries for transient pm remove-user races."""
     rc, combined = 1, ""
     for attempt in range(retries):
-        rc, out, err = adb.shell(f"pm remove-user {uid}", timeout=30)
+        rc, out, err = adb.shell(f"pm remove-user {shlex.quote(str(uid))}", timeout=30)
         combined = (out + "\n" + err).strip()
         if "Success" in combined:
             break
@@ -123,7 +142,7 @@ def create_user(adb: Adb, cname: str, ephemeral: bool = False) -> dict[str, Any]
         if u["name"] == uname:
             return {"name": cname, "user": uname, "id": u["id"], "existing": True, "output": "already present"}
     eph = "--ephemeral " if ephemeral else ""
-    rc, out, err = adb.shell(f"pm create-user {eph}{uname}", timeout=45)
+    rc, out, err = adb.shell(f"pm create-user {eph}{shlex.quote(uname)}", timeout=45)
     combined = (out + "\n" + err).strip()
     uid = None
     m = _CREATED_RE.search(combined)
@@ -147,7 +166,9 @@ def find_container(adb: Adb, cname: str) -> tuple[int | None, dict[str, Any] | N
 
 
 def install_existing(adb: Adb, uid: int | str, package: str) -> dict[str, Any]:
-    rc, out, err = adb.shell(f"pm install-existing --user {uid} {package}", timeout=60)
+    rc, out, err = adb.shell(
+        f"pm install-existing --user {shlex.quote(str(uid))} {shlex.quote(package)}", timeout=60
+    )
     return {"uid": uid, "package": package, "output": (out + "\n" + err).strip(), "rc": rc}
 
 
@@ -162,7 +183,7 @@ def parse_packages(text: str) -> set[str]:
 
 
 def packages(adb: Adb, uid: int | str) -> set[str]:
-    _, out, _ = adb.shell(f"pm list packages --user {uid}", timeout=40)
+    _, out, _ = adb.shell(f"pm list packages --user {shlex.quote(str(uid))}", timeout=40)
     return parse_packages(out)
 
 
@@ -174,15 +195,15 @@ def launch_app(adb: Adb, uid: int | str, package: str) -> dict[str, Any]:
     start_user(adb, uid)
     sw = switch_user(adb, uid)
     time.sleep(1.0)
-    intent = (f"am start --user {uid} -a android.intent.action.MAIN "
-              f"-c android.intent.category.LAUNCHER -p {package}")
+    intent = (f"am start --user {shlex.quote(str(uid))} -a android.intent.action.MAIN "
+              f"-c android.intent.category.LAUNCHER -p {shlex.quote(package)}")
     rc, out, err = adb.shell(intent, timeout=35)
     combined = (out + "\n" + err).strip()
     ok = ("Starting:" in combined) and ("Error" not in combined) and ("Exception" not in combined)
     method = "am-launcher-intent"
     if not ok:  # fallback: foreground user is the container; monkey injects one launch event
         mrc, mout, merr = adb.shell(
-            f"monkey -p {package} -c android.intent.category.LAUNCHER 1", timeout=35)
+            f"monkey -p {shlex.quote(package)} -c android.intent.category.LAUNCHER 1", timeout=35)
         mcombined = (mout + "\n" + merr).strip()
         combined += "\n[fallback monkey] " + mcombined
         method = "monkey"

@@ -25,10 +25,11 @@ log = get_logger("bulkhead.cli")
 # ---------- helpers ----------
 
 def split_target(target: str) -> tuple[str | None, str]:
+    target = target or ""
     if "/" in target:
         ws, c = target.split("/", 1)
-        return (ws or None), c
-    return None, target
+        return (ws or None), container.validate_container_name(c)
+    return None, container.validate_container_name(target)
 
 
 def resolve(args, cfg: dict[str, Any], ws_name: str | None):
@@ -223,6 +224,7 @@ PROXY_LIKE_PROFILES = {"proxy", "burp", "mitmproxy", "killswitch"}
 
 
 def h_run(args, cfg):
+    pkg = container.validate_package_name(getattr(args, "package", None) or "")
     ws_name, cname = split_target(args.target)
     adb, _, serial = resolve(args, cfg, ws_name)
     uid, _ = container.find_container(adb, cname)
@@ -249,8 +251,8 @@ def h_run(args, cfg):
                 f"The emulator may have rebooted and lost runtime iptables state; run "
                 f"`bulkhead net reconcile` (or `ws up --wait`) to re-apply before launch.")
 
-    res = container.launch_app(adb, uid, args.package)
-    return res, (f"launched {args.package} in {container.PREFIX}{cname} (user {uid}) via {res.get('method')}; "
+    res = container.launch_app(adb, uid, pkg)
+    return res, (f"launched {pkg} in {container.PREFIX}{cname} (user {uid}) via {res.get('method')}; "
                  f"foreground user {res.get('foreground_user')}; ok={res.get('ok')}\n{res.get('output','')}")
 
 
@@ -294,8 +296,8 @@ def h_net(args, cfg):
             sib_uid, _ = container.find_container(sadb, scn)
             if sib_uid is None:
                 raise AdbError(f"sibling container '{scn}' not found")
-        rep = network.verify(adb, off_uid, sib_uid=sib_uid,
-                             package=getattr(args, "package", None) or "com.android.settings")
+        pkg = container.validate_package_name(getattr(args, "package", None) or "com.android.settings")
+        rep = network.verify(adb, off_uid, sib_uid=sib_uid, package=pkg)
         return rep, rep.get("human", "")
     if args.net_action == "plan":
         p = network.plan(uid, prof, host=getattr(args, "host", None), port=getattr(args, "port", None))

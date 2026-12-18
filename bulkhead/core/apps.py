@@ -28,9 +28,7 @@ def add_app(adb: Adb, uid: int | str, spec: str) -> dict:
                         "use installed/apk sources.")
 
     if spec.startswith("installed:"):
-        pkg = spec.split(":", 1)[1].strip()
-        if not pkg:
-            raise AppsError("installed: requires a package name")
+        pkg = container.validate_package_name(spec.split(":", 1)[1].strip())
         return {"source": "installed", **container.install_existing(adb, uid, pkg)}
 
     if spec.lower().endswith(".apk"):
@@ -46,4 +44,5 @@ def add_app(adb: Adb, uid: int | str, spec: str) -> dict:
         }
 
     # Bare package name -> treat as already-installed system/owner package.
-    return {"source": "installed", **container.install_existing(adb, uid, spec)}
+    pkg = container.validate_package_name(spec)
+    return {"source": "installed", **container.install_existing(adb, uid, pkg)}

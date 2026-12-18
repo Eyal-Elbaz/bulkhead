@@ -119,7 +119,7 @@ def status(adb: Adb) -> str:
 
 def counters(adb: Adb, chain: str = CHAIN) -> str:
     """Verbose packet/byte counter listing (`-L <chain> -v -x -n`, v4) for parsing."""
-    _, out, err = adb.shell(f"iptables -L {chain} -v -x -n 2>/dev/null", timeout=30)
+    _, out, err = adb.shell(f"iptables -L {shlex.quote(chain)} -v -x -n 2>/dev/null", timeout=30)
     return (out + "\n" + err).strip()
 
 
@@ -181,6 +181,7 @@ def apply(adb: Adb, user_id: int, profile: str, host: str | None = None,
 # semantics + missing inet supplementary groups). Instead we launch a real app
 # in each secondary user via monkey and read the bh_out rule packet/byte counters.
 import re  # noqa: E402  (mid-file import keeps the feature in one append block)
+import shlex  # noqa: E402
 import time  # noqa: E402
 
 _COUNTER_RE = re.compile(r"UID match\s+(\d+)-(\d+)")
@@ -212,17 +213,19 @@ def _monkey_launch(adb: Adb, user_id: int, package: str, wait_s: int) -> None:
     always-available fallback wake. OUTPUT packets are still counted by the
     owner REJECT/RETURN rules even when the actual connection is refused.
     """
-    adb.shell(f"am start-user {user_id}", timeout=30)
-    adb.shell(f"pm install-existing --user {user_id} {package}", timeout=40)
-    adb.shell(f"pm install-existing --user {user_id} com.android.chrome", timeout=40)
-    adb.shell(f"am switch-user {user_id}", timeout=30)
+    qu = shlex.quote(str(user_id))
+    qp = shlex.quote(package)
+    adb.shell(f"am start-user {qu}", timeout=30)
+    adb.shell(f"pm install-existing --user {qu} {qp}", timeout=40)
+    adb.shell(f"pm install-existing --user {qu} com.android.chrome", timeout=40)
+    adb.shell(f"am switch-user {qu}", timeout=30)
     time.sleep(2)
-    adb.shell(f"am force-stop --user {user_id} {package}", timeout=20)
-    adb.shell(f"am start --user {user_id} -a android.intent.action.VIEW "
+    adb.shell(f"am force-stop --user {qu} {qp}", timeout=20)
+    adb.shell(f"am start --user {qu} -a android.intent.action.VIEW "
               f"-d https://example.com/ -p com.android.chrome", timeout=25)
-    adb.shell(f"monkey -p {package} -c android.intent.category.LAUNCHER 1", timeout=30)
+    adb.shell(f"monkey -p {qp} -c android.intent.category.LAUNCHER 1", timeout=30)
     time.sleep(wait_s)
-    adb.shell(f"monkey -p {package} -c android.intent.category.LAUNCHER 1", timeout=30)
+    adb.shell(f"monkey -p {qp} -c android.intent.category.LAUNCHER 1", timeout=30)
     time.sleep(max(3, wait_s // 2))
 
 
