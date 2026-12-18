@@ -24,37 +24,97 @@ def _expand(p: str | os.PathLike[str]) -> Path:
 
 
 def apply_env_file(path: Path | None = None) -> None:
-    """Source simple `export K=V` / `K=V` lines from the wa-lab env.sh into os.environ defaults."""
+    """Source simple `export K=V` / `K=V` lines from the wa-lab env.sh into os.environ.
+
+    Values are expanded against the real environment plus exports already
+    applied from the file (env.sh order puts ANDROID_HOME/JAVA_HOME before PATH).
+    PATH is prepended with any missing, existing bin segments rather than being
+    ignored by setdefault, so bare adb/emulator/java resolve in spawned children.
+    """
     path = path or DEFAULT_ENV_FILE
     if not path or not path.exists():
         return
     try:
-        for raw in path.read_text(errors="replace").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("export "):
-                line = line[len("export "):].strip()
-            if "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            key = key.strip()
-            val = val.strip().strip('"').strip("'")
-            if key and key.isidentifier():
-                os.environ.setdefault(key, val)
+        lines = path.read_text(errors="replace").splitlines()
     except OSError:
-        pass
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        if "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if not key or not key.isidentifier():
+            continue
+        expanded = os.path.expanduser(os.path.expandvars(val))
+        if key == "PATH":
+            current = os.environ.get("PATH", "")
+            cur_parts = [p for p in current.split(os.pathsep) if p]
+            cur_set = set(cur_parts)
+            prepend = []
+            for seg in expanded.split(os.pathsep):
+                seg = seg.strip()
+                if not seg or seg in cur_set:
+                    continue
+                if os.path.isdir(seg):
+                    prepend.append(seg)
+                    cur_set.add(seg)
+            if prepend:
+                os.environ["PATH"] = os.pathsep.join(prepend) + os.pathsep + current
+            # ANDROID_HOME/JAVA_HOME are applied via their own lines above;
+            # PATH already exists in the environment, so setdefault would no-op.
+            continue
+        # setdefault: do not override an explicitly present (e.g. desktop) value.
+        os.environ.setdefault(key, expanded)
+
+
+SDK_FALLBACK_ROOTS = [
+    Path.home() / "Android" / "Sdk",
+    Path("/opt/android-sdk"),
+    Path("/usr/lib/android-sdk"),
+]
+
+
+def _looks_like_sdk(p: Path) -> bool:
+    """True only for a path that actually contains SDK tooling."""
+    try:
+        return (
+            (p / "platform-tools" / "adb").exists()
+            or (p / "emulator" / "emulator").exists()
+            or (p / "cmdline-tools").exists()
+        )
+    except OSError:
+        return False
 
 
 def android_home(cfg: dict[str, Any] | None = None) -> Path:
     apply_env_file()
+    candidates: list[Path] = []
     sdk = (cfg or {}).get("sdk", {}) if isinstance(cfg, dict) else {}
     val = sdk.get("android_home", "auto")
     if val and val != "auto":
-        return _expand(val)
+        candidates.append(_expand(val))
     env = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
     if env:
-        return _expand(env)
+        candidates.append(_expand(env))
+    candidates.extend(SDK_FALLBACK_ROOTS)
+
+    # Prefer the first candidate that is a real SDK; this recovers from a stale,
+    # empty, or unexpanded ANDROID_HOME in the GUI/desktop launch environment.
+    for c in candidates:
+        if c and _looks_like_sdk(c):
+            return c
+
+    # Nothing validated: return the configured/env candidate so Doctor shows
+    # what was set, else the conventional default; adb/emulator also try PATH.
+    for c in candidates:
+        if c:
+            return c
     return Path.home() / "Android" / "Sdk"
 
 
