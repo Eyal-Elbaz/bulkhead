@@ -74,6 +74,7 @@ body {
   appearance: none; background: transparent; color: var(--text-dim);
   border: 1px solid transparent; border-radius: var(--radius-sm);
   padding-block: 7px; padding-inline: 14px; font: inherit; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 7px;
   cursor: pointer; transition: color .15s, background .15s, border-color .15s;
 }
 .tab:hover { color: var(--text); background: var(--bg-raised-2); }
@@ -108,7 +109,8 @@ button, select, input {
   padding-block: 7px; padding-inline: 12px;
   transition: border-color .15s, background .15s, box-shadow .15s, transform .08s;
 }
-button { cursor: pointer; font-weight: 500; }
+button { cursor: pointer; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
+.icon { inline-size: 15px; block-size: 15px; flex-shrink: 0; }
 button:hover:not(:disabled) { border-color: var(--accent); background: var(--bg-hover); }
 button:active:not(:disabled) { transform: translateY(1px); }
 button:focus-visible, select:focus-visible, input:focus-visible, .tab:focus-visible {

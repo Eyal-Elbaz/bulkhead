@@ -17,6 +17,23 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+const svg = (paths) =>
+  `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+
+const ICONS = {
+  workspaces: svg('<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/>'),
+  containers: svg('<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>'),
+  logs: svg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>'),
+  doctor: svg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'),
+  refresh: svg('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'),
+  play: svg('<polygon points="6 3 20 12 6 21 6 3"/>'),
+  stop: svg('<rect x="5" y="5" width="14" height="14" rx="2"/>'),
+  trash: svg('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>'),
+  plus: svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'),
+  shield: svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'),
+  device: svg('<rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>'),
+};
+
 function logLine(text, cls = "") {
   const time = new Date().toLocaleTimeString();
   state.logs.push({ time, text: String(text), cls });
@@ -63,7 +80,7 @@ const TABS = ["workspaces", "containers", "logs", "doctor"];
 function renderTabs() {
   const nav = $("#tabs");
   nav.innerHTML = TABS.map((id) =>
-    `<button class="tab" role="tab" id="tab-${id}" aria-selected="${state.tab === id}" data-tab="${id}">${esc(t("tabs." + id))}</button>`
+    `<button class="tab" role="tab" id="tab-${id}" aria-selected="${state.tab === id}" data-tab="${id}">${ICONS[id] || ""}${esc(t("tabs." + id))}</button>`
   ).join("");
   TABS.forEach((id) => {
     const p = document.getElementById("panel-" + id);
@@ -103,7 +120,7 @@ function renderWorkspaces() {
 
     <div class="card">
       <div class="row spread"><h2 style="margin:0">${esc(t("ws.devices"))}</h2>
-        <button class="ghost" data-act="refresh">${esc(t("app.refresh"))}</button></div>
+        <button class="ghost" data-act="refresh">${ICONS.refresh}${esc(t("app.refresh"))}</button></div>
       <hr class="sep"/>
       ${devs.length ? `<div class="grid devices">${devs.map(deviceCard).join("")}</div>`
         : `<p class="muted">${esc(t("ws.noDevices"))}</p>`}
@@ -116,8 +133,8 @@ function renderWorkspaces() {
         const up = [...online].some((s) => s.includes("555") );
         return `<li class="user-row"><span class="name">${esc(n)}</span>
           <span class="pill ${up ? "run" : ""}">${up ? esc(t("app.online")) : esc(t("app.offline"))}</span>
-          <button data-act="ws-up" data-name="${esc(n)}">${esc(t("ws.up"))}</button>
-          <button class="danger" data-act="ws-down" data-name="${esc(n)}">${esc(t("ws.down"))}</button></li>`;
+          <button data-act="ws-up" data-name="${esc(n)}">${ICONS.play}${esc(t("ws.up"))}</button>
+          <button class="danger" data-act="ws-down" data-name="${esc(n)}">${ICONS.stop}${esc(t("ws.down"))}</button></li>`;
       }).join("")}</ul>` : `<p class="muted">—</p>`}
       <p class="small" style="margin-block-start:10px">${esc(t("ws.avdsOnDisk"))}: ${avds.length ? avds.map(esc).join(", ") : "(none)"}</p>
     </div>`;
@@ -129,7 +146,7 @@ function deviceCard(d) {
   const containers = users.filter((u) => u !== owner && String(u.id) !== "0");
   return `<div class="card" style="margin:0">
     <div class="dev-head">
-      <strong class="uid">${esc(d.serial)}</strong>
+      ${ICONS.device}<strong class="uid">${esc(d.serial)}</strong>
       <span class="pill ${d.state === "device" ? "run" : "stop"}">${esc(d.state)}</span>
       ${owner ? `<span class="pill owner">${esc(t("ct.owner"))} ${esc(owner.name)}</span>` : ""}
     </div>
@@ -150,9 +167,9 @@ function userRow(u) {
     </div>
     <div class="user-row" style="margin-block-start:6px">
       <input type="text" data-pkg="${c}" placeholder="${esc(t("ct.launchPh"))}" style="min-inline-size:210px">
-      <button class="primary" data-act="run" data-c="${c}">${esc(t("ct.launch"))}</button>
-      <button data-act="stop" data-c="${c}">${esc(t("ct.stop"))}</button>
-      <button class="danger" data-act="rm" data-c="${c}">${esc(t("ct.remove"))}</button>
+      <button class="primary" data-act="run" data-c="${c}">${ICONS.play}${esc(t("ct.launch"))}</button>
+      <button data-act="stop" data-c="${c}">${ICONS.stop}${esc(t("ct.stop"))}</button>
+      <button class="danger" data-act="rm" data-c="${c}">${ICONS.trash}${esc(t("ct.remove"))}</button>
     </div>
     <div class="user-row" style="margin-block-start:6px">
       <input type="text" data-addapp="${c}" placeholder="${esc(t("ct.addAppPh"))}" style="min-inline-size:210px">
@@ -162,8 +179,8 @@ function userRow(u) {
         <option value="direct">${esc(t("ct.netDirect"))}</option>
         <option value="offline">${esc(t("ct.netOffline"))}</option>
       </select>
-      <button data-act="net-apply" data-c="${c}">${esc(t("ct.netApply"))}</button>
-      <button class="ghost" data-act="net-verify" data-c="${c}">${esc(t("ct.netVerify"))}</button>
+      <button data-act="net-apply" data-c="${c}">${ICONS.shield}${esc(t("ct.netApply"))}</button>
+      <button class="ghost" data-act="net-verify" data-c="${c}">${ICONS.doctor}${esc(t("ct.netVerify"))}</button>
     </div>
   </li>`;
 }
@@ -182,8 +199,8 @@ function renderContainers() {
           <option value="direct">${esc(t("ct.netDirect"))}</option>
           <option value="offline">${esc(t("ct.netOffline"))}</option>
         </select>
-        <button class="primary" data-act="create">${esc(t("ct.create"))}</button>
-        <button class="ghost" data-act="refresh">${esc(t("app.refresh"))}</button>
+        <button class="primary" data-act="create">${ICONS.plus}${esc(t("ct.create"))}</button>
+        <button class="ghost" data-act="refresh">${ICONS.refresh}${esc(t("app.refresh"))}</button>
       </div>
       <p class="small" style="margin-block:8px 0">${devs.length ? devs.map((d) => esc(d.serial)).join(", ") : esc(t("ws.noDevices"))}</p>
     </div>
@@ -198,7 +215,7 @@ function renderLogs() {
   el.innerHTML = `
     <div class="card">
       <div class="row spread"><h2 style="margin:0">${esc(t("logs.heading"))}</h2>
-        <button class="ghost" data-act="logs-clear">${esc(t("logs.clear"))}</button></div>
+        <button class="ghost" data-act="logs-clear">${ICONS.trash}${esc(t("logs.clear"))}</button></div>
     </div>
     <div class="log" id="log-box">${state.logs.map((l) =>
       `<div class="line ${esc(l.cls)}"><span class="muted">${esc(l.time)}</span> ${esc(l.text)}</div>`).join("")}</div>`;
@@ -214,7 +231,7 @@ function renderDoctor() {
   el.innerHTML = `
     <div class="card">
       <div class="row spread"><h2 style="margin:0">${esc(t("doctor.heading"))}</h2>
-        <button class="primary" data-act="doctor-run">${esc(t("doctor.run"))}</button></div>
+        <button class="primary" data-act="doctor-run">${ICONS.doctor}${esc(t("doctor.run"))}</button></div>
       <hr class="sep"/>
       ${d ? (d.error ? `<p class="err">${esc(d.error)}</p>` : doctorKv(d)) : `<p class="muted">${esc(t("doctor.empty"))}</p>`}
     </div>`;

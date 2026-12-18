@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="Bulkhead Architecture Diagram">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="500" rx="16" fill="#0b0e14" stroke="#263142" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="40" y="44" fill="#f0f6fc" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="700">Bulkhead Isolation Architecture</text>
+  <text x="40" y="68" fill="#8f9eb2" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5">Host-side orchestrator driving native Android secondary users and per-UID kernel netfilter enforcement</text>
+
+  <!-- Layer 1: Host -->
+  <rect x="40" y="96" width="1120" height="96" rx="12" fill="#121721" stroke="#263142" stroke-width="1.5"/>
+  <text x="60" y="122" fill="#58a6ff" font-family="ui-monospace, monospace" font-size="12" font-weight="700">HOST LAYER (PC — unprivileged user)</text>
+
+  <rect x="60" y="136" width="290" height="42" rx="8" fill="#18202c" stroke="#344359"/>
+  <text x="205" y="162" text-anchor="middle" fill="#e8eef6" font-family="system-ui, sans-serif" font-size="13.5" font-weight="600">Bulkhead CLI / bulkhead.pyz</text>
+
+  <rect x="374" y="136" width="320" height="42" rx="8" fill="#18202c" stroke="#2f81f7"/>
+  <text x="534" y="162" text-anchor="middle" fill="#a5d6ff" font-family="system-ui, sans-serif" font-size="13.5" font-weight="600">Tauri 2 GUI → JSONL RPC Sidecar</text>
+
+  <rect x="718" y="136" width="422" height="42" rx="8" fill="#18202c" stroke="#344359"/>
+  <text x="929" y="162" text-anchor="middle" fill="#e8eef6" font-family="ui-monospace, monospace" font-size="13" font-weight="600">adb (pm / am / iptables / emu console)</text>
+
+  <!-- Arrow Host -> Workspace -->
+  <line x1="600" y1="192" x2="600" y2="226" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: Workspace (AVD) -->
+  <rect x="40" y="232" width="1120" height="236" rx="12" fill="#121721" stroke="#344359" stroke-width="1.5"/>
+  <text x="60" y="258" fill="#3fb950" font-family="ui-monospace, monospace" font-size="12" font-weight="700">WORKSPACE BOUNDARY (Android 15 AVD — wa-lab userdebug / bh-personal Play)</text>
+
+  <!-- Container 1 -->
+  <rect x="60" y="278" width="340" height="168" rx="10" fill="#18202c" stroke="#344359" stroke-width="1.5"/>
+  <text x="80" y="306" fill="#f0f6fc" font-family="ui-monospace, monospace" font-size="15" font-weight="700">bh-work (User 10)</text>
+  <rect x="288" y="290" width="94" height="24" rx="12" fill="#122119" stroke="#3fb950"/>
+  <text x="335" y="306" text-anchor="middle" fill="#aff5b4" font-family="ui-monospace, monospace" font-size="11.5">direct</text>
+  <text x="80" y="336" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">App UIDs: 1010000–1019999</text>
+  <text x="80" y="358" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">Isolated: 1090000–1099999</text>
+  <text x="80" y="380" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">Data:     /data/user/10</text>
+  <text x="80" y="422" fill="#aff5b4" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">✓ Separate apps, accounts, storage</text>
+
+  <!-- Container 2 -->
+  <rect x="430" y="278" width="340" height="168" rx="10" fill="#18202c" stroke="#f85149" stroke-width="1.5"/>
+  <text x="450" y="306" fill="#f0f6fc" font-family="ui-monospace, monospace" font-size="15" font-weight="700">bh-off (User 11)</text>
+  <rect x="658" y="290" width="94" height="24" rx="12" fill="#281518" stroke="#f85149"/>
+  <text x="705" y="306" text-anchor="middle" fill="#ffb4ae" font-family="ui-monospace, monospace" font-size="11.5">offline</text>
+  <text x="450" y="336" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">App UIDs: 1110000–1119999</text>
+  <text x="450" y="358" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">Isolated: 1190000–1199999</text>
+  <text x="450" y="380" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">Rule:     bh_out -j REJECT</text>
+  <text x="450" y="422" fill="#ffb4ae" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">✗ Fail-closed launch if rules absent</text>
+
+  <!-- Container 3 -->
+  <rect x="800" y="278" width="340" height="168" rx="10" fill="#18202c" stroke="#58a6ff" stroke-width="1.5"/>
+  <text x="820" y="306" fill="#f0f6fc" font-family="ui-monospace, monospace" font-size="15" font-weight="700">bh-spike (User 12)</text>
+  <rect x="1028" y="290" width="94" height="24" rx="12" fill="#142238" stroke="#58a6ff"/>
+  <text x="1075" y="306" text-anchor="middle" fill="#a5d6ff" font-family="ui-monospace, monospace" font-size="11.5">DNAT spike</text>
+  <text x="820" y="336" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">App UIDs: 1210000–1219999</text>
+  <text x="820" y="358" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">NAT:      10.0.2.2:&lt;port&gt;</text>
+  <text x="820" y="380" fill="#8f9eb2" font-family="ui-monospace, monospace" font-size="12">APEX CA:  nsenter zygote64</text>
+  <text x="820" y="422" fill="#a5d6ff" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600">⚡ Per-UID traffic redirection</text>
+</svg>

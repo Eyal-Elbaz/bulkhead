@@ -1,5 +1,7 @@
 # Bulkhead
 
+![Bulkhead Banner](docs/images/bulkhead-banner.svg)
+
 > **Watertight compartments for Android apps and projects.**
 
 Bulkhead is a host-side, Docker-like manager for isolated Android **workspaces** and **containers**.
@@ -22,6 +24,8 @@ Bulkhead orchestrates **native Android multi-user isolation** over `adb` using a
 ---
 
 ## Architecture & Layout
+
+![Bulkhead Architecture](docs/images/bulkhead-architecture.svg)
 
 | Path | Purpose |
 | --- | --- |

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Bulkhead: Watertight compartments for Android apps and projects">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0e14"/>
+      <stop offset="55%" stop-color="#101724"/>
+      <stop offset="100%" stop-color="#0b0e14"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#79c0ff"/>
+      <stop offset="100%" stop-color="#2f81f7"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="20%" cy="20%" r="55%">
+      <stop offset="0%" stop-color="#2f81f7" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#2f81f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowGreen" cx="85%" cy="80%" r="45%">
+      <stop offset="0%" stop-color="#3fb950" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#3fb950" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="340" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#glowBlue)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#glowGreen)"/>
+  <rect x="1.5" y="1.5" width="1197" height="337" rx="17" fill="none" stroke="#263142" stroke-width="2"/>
+
+  <!-- Subtle compartment grid -->
+  <g stroke="#1c2536" stroke-width="1">
+    <line x1="80" y1="0" x2="80" y2="340"/>
+    <line x1="360" y1="0" x2="360" y2="340"/>
+    <line x1="1120" y1="0" x2="1120" y2="340"/>
+    <line x1="0" y1="70" x2="1200" y2="70"/>
+    <line x1="0" y1="270" x2="1200" y2="270"/>
+  </g>
+
+  <!-- Bulkhead emblem (3 watertight compartments inside a hull) -->
+  <g transform="translate(96, 88)">
+    <rect x="0" y="0" width="164" height="164" rx="28" fill="#121721" stroke="#344359" stroke-width="2.5"/>
+    <rect x="24" y="28" width="32" height="108" rx="7" fill="#18202c" stroke="#58a6ff" stroke-width="2.2"/>
+    <rect x="66" y="28" width="32" height="108" rx="7" fill="#18202c" stroke="#3fb950" stroke-width="2.2"/>
+    <rect x="108" y="28" width="32" height="108" rx="7" fill="#18202c" stroke="#58a6ff" stroke-width="2.2"/>
+    <circle cx="40" cy="48" r="4" fill="#58a6ff"/>
+    <circle cx="82" cy="48" r="4" fill="#3fb950"/>
+    <circle cx="124" cy="48" r="4" fill="#58a6ff"/>
+    <line x1="32" y1="116" x2="48" y2="116" stroke="#58a6ff" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="74" y1="116" x2="90" y2="116" stroke="#3fb950" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="116" y1="116" x2="132" y2="116" stroke="#58a6ff" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Title & subtitle -->
+  <text x="302" y="152" fill="#f0f6fc" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="60" font-weight="800" letter-spacing="3">BULKHEAD</text>
+  <text x="304" y="196" fill="#8f9eb2" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="22" font-weight="500">Watertight compartments for Android apps and projects</text>
+
+  <!-- Feature pills -->
+  <g transform="translate(304, 224)" font-family="ui-monospace, Cascadia Code, Menlo, monospace" font-size="13.5" font-weight="600">
+    <rect x="0" y="0" width="165" height="32" rx="16" fill="#18202c" stroke="#2f81f7"/>
+    <text x="82.5" y="21" text-anchor="middle" fill="#a5d6ff">Multi-User AVDs</text>
+
+    <rect x="179" y="0" width="185" height="32" rx="16" fill="#122119" stroke="#3fb950"/>
+    <text x="271.5" y="21" text-anchor="middle" fill="#aff5b4">Fail-Closed bh_out</text>
+
+    <rect x="378" y="0" width="165" height="32" rx="16" fill="#18202c" stroke="#344359"/>
+    <text x="460.5" y="21" text-anchor="middle" fill="#e8eef6">Python + Tauri 2</text>
+
+    <rect x="557" y="0" width="150" height="32" rx="16" fill="#18202c" stroke="#344359"/>
+    <text x="632" y="21" text-anchor="middle" fill="#e8eef6">Zero Host Sudo</text>
+  </g>
+</svg>
