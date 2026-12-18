@@ -117,25 +117,62 @@ def status(adb: Adb) -> str:
     return (out + "\n" + err).strip()
 
 
-def counters(adb: Adb) -> str:
+def counters(adb: Adb, chain: str = CHAIN) -> str:
     """Verbose packet/byte counter listing (`-L <chain> -v -x -n`, v4) for parsing."""
-    _, out, err = adb.shell(f"iptables -L {CHAIN} -v -x -n 2>/dev/null", timeout=30)
+    _, out, err = adb.shell(f"iptables -L {chain} -v -x -n 2>/dev/null", timeout=30)
     return (out + "\n" + err).strip()
 
 
 def apply(adb: Adb, user_id: int, profile: str, host: str | None = None,
-          port: int | None = None) -> dict[str, Any]:
-    p = plan(user_id, profile, host, port)
-    script = "\n".join(p["iptables"])
-    rc, out, err = adb.shell(script, timeout=60)
-    combined = (out + "\n" + err).strip()
-    chain = status(adb)
+          port: int | None = None, cfg: dict[str, Any] | None = None,
+          cname: str | None = None) -> dict[str, Any]:
+    """Persist desired profile for `user_id` and rebuild `bh_out` from the full desired set."""
+    from . import container as _container
+    from . import state as _state
+
+    prof = validate_profile(profile)
+    p = plan(user_id, prof, host, port)
+    serial = getattr(adb, "serial", None)
+    if serial:
+        users = _container.list_users(adb)
+        if users:
+            _state.reconcile_device(serial, users)
+        uname = f"bh-{cname}" if cname else None
+        if not uname:
+            for u in users:
+                if int(u.get("id", -1)) == int(user_id):
+                    uname = u.get("name")
+                    break
+        if not uname:
+            st = _state.load()
+            for entry in ((st.get("devices", {}) or {}).get(serial, {}) or {}).get("users", {}).values():
+                if isinstance(entry, dict) and entry.get("id") == int(user_id):
+                    uname = entry.get("name")
+                    break
+        _state.set_user_network(serial, int(user_id), uname or f"user-{user_id}", prof)
+        rec = reconcile_from_state(adb, serial, cfg=cfg)
+        return {
+            "ok": bool(rec.get("ok")),
+            "uid": int(user_id),
+            "profile": prof,
+            "rc": rec.get("rc", 0),
+            "output": rec.get("output", ""),
+            "chain_status": rec.get("chain", ""),
+            "reconciled_uids": rec.get("uids", []),
+            "emulator_flags": p["emulator_flags"],
+            "notes": p["notes"],
+        }
+    # Fallback when adb has no serial (offline/unit test without serial): reconcile single uid.
+    rec = reconcile_offline(adb, [int(user_id)] if prof == "offline" else [])
     return {
-        "ok": rc == 0, "experimental": True, "uid": int(user_id), "profile": profile,
-        "rc": rc, "output": combined, "chain_status": chain,
-        "emulator_flags": p["emulator_flags"], "notes": p["notes"],
-        "warning": "xt_owner availability and netd/chain persistence across reboot are unverified; "
-                   "root/system UIDs bypass owner match; not a security boundary.",
+        "ok": bool(rec.get("ok")),
+        "uid": int(user_id),
+        "profile": prof,
+        "rc": rec.get("rc", 0),
+        "output": rec.get("output", ""),
+        "chain_status": rec.get("chain", ""),
+        "emulator_flags": p["emulator_flags"],
+        "notes": p["notes"],
     }
 
 
@@ -189,42 +226,54 @@ def _monkey_launch(adb: Adb, user_id: int, package: str, wait_s: int) -> None:
     time.sleep(max(3, wait_s // 2))
 
 
+VERIFY_CHAIN = "bh_verify"
+
+
 def verify(adb: Adb, off_uid: int, sib_uid: int | None = None,
            package: str = "com.android.settings", wait_s: int = 7) -> dict[str, Any]:
-    """Prove offline-container block + sibling allow using real app-UID counters.
+    """Prove offline-container block + sibling allow using a temporary verify chain.
 
-    off_uid/sib_uid are Android secondary-user ids (e.g. 10, 11). The offline user
-    gets REJECT owner rules; an optional sibling gets RETURN accounting rules so its
-    allowed app traffic is counted without being rejected. Monkey-launched apps
-    generate the traffic; `iptables -L bh_out -v -x` counters are the evidence.
+    Uses `bh_verify` so `bh_out` and other containers' live rules are never flushed.
     """
     off_a, off_b = user_app_uid_range(off_uid)
     off_ia, off_ib = isolated_uid_range(off_uid)
     v4 = "iptables"
     setup = [
-        f"{v4} -N {CHAIN} 2>/dev/null; {v4} -C OUTPUT -j {CHAIN} 2>/dev/null || {v4} -I OUTPUT -j {CHAIN}",
-        f"{v4} -F {CHAIN}",
-        f"{v4} -A {CHAIN} -m owner --uid-owner {off_a}-{off_b} -j REJECT",
-        f"{v4} -A {CHAIN} -m owner --uid-owner {off_ia}-{off_ib} -j REJECT",
+        f"{v4} -S {VERIFY_CHAIN} >/dev/null 2>&1 || {v4} -N {VERIFY_CHAIN}",
+        f"{v4} -C OUTPUT -j {VERIFY_CHAIN} 2>/dev/null || {v4} -I OUTPUT -j {VERIFY_CHAIN}",
+        f"{v4} -F {VERIFY_CHAIN}",
+        f"{v4} -A {VERIFY_CHAIN} -m owner --uid-owner {off_a}-{off_b} -j REJECT",
+        f"{v4} -A {VERIFY_CHAIN} -m owner --uid-owner {off_ia}-{off_ib} -j REJECT",
     ]
     sib_a = sib_b = sib_ia = sib_ib = None
     if sib_uid is not None:
         sib_a, sib_b = user_app_uid_range(sib_uid)
         sib_ia, sib_ib = isolated_uid_range(sib_uid)
         setup += [
-            f"{v4} -A {CHAIN} -m owner --uid-owner {sib_a}-{sib_b} -j RETURN",
-            f"{v4} -A {CHAIN} -m owner --uid-owner {sib_ia}-{sib_ib} -j RETURN",
+            f"{v4} -A {VERIFY_CHAIN} -m owner --uid-owner {sib_a}-{sib_b} -j RETURN",
+            f"{v4} -A {VERIFY_CHAIN} -m owner --uid-owner {sib_ia}-{sib_ib} -j RETURN",
         ]
-    adb.shell(" ; ".join(setup), timeout=60)
+    try:
+        for cmd in setup:
+            rc, out, err = adb.shell(cmd, timeout=30)
+            if rc != 0:
+                raise RuntimeError(f"verify setup failed ({cmd}): {out} {err}".strip())
 
-    _monkey_launch(adb, off_uid, package, wait_s)
-    if sib_uid is not None:
-        _monkey_launch(adb, sib_uid, package, wait_s)
-    adb.shell("am switch-user 0", timeout=30)
-    time.sleep(1)
+        _monkey_launch(adb, off_uid, package, wait_s)
+        if sib_uid is not None:
+            _monkey_launch(adb, sib_uid, package, wait_s)
+        adb.shell("am switch-user 0", timeout=30)
+        time.sleep(1)
 
-    raw = counters(adb)  # verbose -L bh_out -v -x -n packet/byte counters (v4)
-    counts = parse_counters(raw)
+        raw = counters(adb, chain=VERIFY_CHAIN)  # verbose -L bh_verify -v -x -n packet/byte counters (v4)
+        counts = parse_counters(raw)
+    finally:
+        for cleanup_cmd in (
+            f"{v4} -D OUTPUT -j {VERIFY_CHAIN} 2>/dev/null || true",
+            f"{v4} -F {VERIFY_CHAIN} 2>/dev/null || true",
+            f"{v4} -X {VERIFY_CHAIN} 2>/dev/null || true",
+        ):
+            adb.shell(cleanup_cmd, timeout=20)
 
     def pkts(lo: int, hi: int) -> int:
         return int(counts.get((lo, hi), {}).get("pkts", 0))
@@ -240,8 +289,6 @@ def verify(adb: Adb, off_uid: int, sib_uid: int | None = None,
         sib_return_pkts = pkts(sib_a, sib_b) + pkts(sib_ia, sib_ib)
         sib_targets = {counts.get((sib_a, sib_b), {}).get("target"),
                        counts.get((sib_ia, sib_ib), {}).get("target")}
-        # Sibling ranges have only RETURN accounting (never REJECT); traffic counted
-        # on RETURN means real sibling app packets traversed bh_out and were allowed.
         sib_allowed = sib_return_pkts > 0 and "RETURN" in sib_targets
 
     ok = off_blocked and (sib_allowed if sib_uid is not None else True)
@@ -253,12 +300,12 @@ def verify(adb: Adb, off_uid: int, sib_uid: int | None = None,
     if sib_uid is not None:
         lines.append(f"  sibling RETURN app-UID packets: {sib_return_pkts}  ->  "
                      f"{'ALLOWED (no reject rule for sibling)' if sib_allowed else 'NO SIBLING TRAFFIC/UNPROVEN'}")
-    lines += ["", "iptables -L bh_out -v -x -n:", raw.strip() or "(empty)"]
+    lines += ["", f"iptables -L {VERIFY_CHAIN} -v -x -n:", raw.strip() or "(empty)"]
     return {
         "ok": bool(ok), "verified": bool(ok), "offline_uid": off_uid, "sibling_uid": sib_uid,
         "off_reject_pkts": off_reject_pkts, "off_blocked": off_blocked,
         "sib_return_pkts": sib_return_pkts, "sib_allowed": sib_allowed,
-        "package": package, "chain": CHAIN, "iptables_v": raw,
+        "package": package, "chain": VERIFY_CHAIN, "iptables_v": raw,
         "human": "\n".join(lines),
     }
 

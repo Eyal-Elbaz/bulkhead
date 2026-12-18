@@ -314,10 +314,14 @@ def h_net(args, cfg):
     if not getattr(args, "confirm", False):
         raise AdbError("net apply mutates root iptables; re-run with --confirm "
                        "(experimental; xt_owner/netd persistence unverified on this image)")
+    cname = None
     if adb is None:
         ws_name, cname = split_target(getattr(args, "target", "") or "")
         adb, _, _ = resolve(args, cfg, ws_name)
-    res = network.apply(adb, uid, prof, host=getattr(args, "host", None), port=getattr(args, "port", None))
+    elif getattr(args, "target", None):
+        _, cname = split_target(args.target)
+    res = network.apply(adb, uid, prof, host=getattr(args, "host", None),
+                        port=getattr(args, "port", None), cfg=cfg, cname=cname)
     return res, res.get("output", "applied")
 
 
