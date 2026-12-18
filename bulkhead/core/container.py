@@ -55,28 +55,66 @@ def switch_user(adb: Adb, uid: int | str) -> dict[str, Any]:
     return {"rc": rc, "output": (out + "\n" + err).strip(), "current": get_current_user(adb)}
 
 
-def stop_user(adb: Adb, uid: int | str) -> dict[str, Any]:
-    # Android refuses to stop the current/foreground user ("Can't stop current user").
-    # Move the foreground back to the owner (0) first, then stop the now-background user.
-    cur = get_current_user(adb)
-    switched = False
-    if str(cur).strip() == str(uid).strip():
-        switch_user(adb, 0)
-        switched = True
-        time.sleep(1.5)
-    rc, out, err = adb.shell(f"am stop-user {uid}", timeout=30)
-    combined = (out + "\n" + err).strip()
-    if "Can't stop current user" in combined or "Switch failed" in combined:
-        switch_user(adb, 0)
-        time.sleep(1.5)
+def wait_not_current_user(adb: Adb, uid: int | str, timeout_s: float = 15.0,
+                          poll_s: float = 0.5) -> tuple[bool, bool]:
+    """Ensure foreground user is not `uid` by switching to Owner (0) and polling.
+
+    Returns (switched_to_owner, is_clear).
+    """
+    target = str(uid).strip()
+    cur = get_current_user(adb).strip()
+    if cur != target:
+        return False, True
+    adb.shell("am switch-user 0", timeout=30)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        time.sleep(poll_s)
+        cur = get_current_user(adb).strip()
+        if cur and cur != target:
+            return True, True
+    return True, get_current_user(adb).strip() != target
+
+
+def stop_user(adb: Adb, uid: int | str, timeout_s: float = 15.0,
+              retries: int = 3) -> dict[str, Any]:
+    """Stop a secondary user after polling until it is no longer foreground."""
+    switched, clear = wait_not_current_user(adb, uid, timeout_s=timeout_s)
+    rc, combined = 1, ""
+    for attempt in range(retries):
         rc, out, err = adb.shell(f"am stop-user {uid}", timeout=30)
         combined = (out + "\n" + err).strip()
-    return {"rc": rc, "output": combined, "switched_to_owner": switched}
+        if "Can't stop current user" not in combined and "Switch failed" not in combined:
+            break
+        if attempt < retries - 1:
+            sw2, clear = wait_not_current_user(adb, uid, timeout_s=timeout_s)
+            switched = switched or sw2
+            time.sleep(0.5)
+    # Wait briefly for user state to settle away from RUNNING_UNLOCKED/LOCKED.
+    deadline = time.monotonic() + 5.0
+    state = user_state(adb, uid)
+    while "RUNNING" in state and time.monotonic() < deadline:
+        time.sleep(0.5)
+        state = user_state(adb, uid)
+    return {"rc": rc, "output": combined, "switched_to_owner": switched,
+            "foreground_clear": clear, "state": state}
 
 
-def remove_user(adb: Adb, uid: int | str) -> dict[str, Any]:
-    rc, out, err = adb.shell(f"pm remove-user {uid}", timeout=30)
-    return {"rc": rc, "output": (out + "\n" + err).strip()}
+def remove_user(adb: Adb, uid: int | str, retries: int = 4,
+                delay_s: float = 1.0) -> dict[str, Any]:
+    """Remove a user with bounded retries for transient pm remove-user races."""
+    rc, combined = 1, ""
+    for attempt in range(retries):
+        rc, out, err = adb.shell(f"pm remove-user {uid}", timeout=30)
+        combined = (out + "\n" + err).strip()
+        if "Success" in combined:
+            break
+        # Check if the user is already gone despite a non-Success message.
+        if all(str(u["id"]) != str(uid) for u in list_users(adb)):
+            break
+        if attempt < retries - 1:
+            time.sleep(delay_s)
+    gone = all(str(u["id"]) != str(uid) for u in list_users(adb))
+    return {"rc": rc, "output": combined, "removed": gone}
 
 
 def create_user(adb: Adb, cname: str, ephemeral: bool = False) -> dict[str, Any]:
@@ -154,13 +192,11 @@ def launch_app(adb: Adb, uid: int | str, package: str) -> dict[str, Any]:
 
 
 def remove_container(adb: Adb, cname: str) -> dict[str, Any]:
-    uid, u = find_container(adb, cname)
+    uid, _ = find_container(adb, cname)
     if uid is None:
         return {"ok": False, "error": f"container {PREFIX}{cname} not found"}
-    cur = get_current_user(adb)
-    if str(cur) == str(uid):
-        switch_user(adb, 0)
-        time.sleep(1)
-    stop_user(adb, uid)
+    stop_res = stop_user(adb, uid)
     res = remove_user(adb, uid)
-    return {"ok": "Success" in res.get("output", ""), "name": cname, "id": uid, "output": res.get("output")}
+    ok = ("Success" in res.get("output", "")) or bool(res.get("removed"))
+    return {"ok": ok, "name": cname, "id": uid, "output": res.get("output"),
+            "stop": stop_res}

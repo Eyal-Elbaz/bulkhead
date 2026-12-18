@@ -86,5 +86,64 @@ class TestNetworkRules(unittest.TestCase):
         self.assertTrue(p["notes"])
 
 
+class _FakeAdb:
+    """Minimal fake Adb that scripts shell responses by command prefix."""
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.calls: list[str] = []
+
+    def shell(self, cmd: str, timeout: int = 30):
+        self.calls.append(cmd)
+        return self.handler(cmd, self.calls)
+
+
+class TestStopRemoveHardening(unittest.TestCase):
+    def test_stop_user_polls_until_foreground_switches(self):
+        # Simulate async switch-user: first two get-current-user after switch still return 10, then 0.
+        state = {"cur_reads": 0}
+
+        def handler(cmd, calls):
+            if cmd == "am get-current-user":
+                state["cur_reads"] += 1
+                return (0, "10\n", "") if state["cur_reads"] <= 2 else (0, "0\n", "")
+            if cmd == "am switch-user 0":
+                return (0, "", "")
+            if cmd == "am stop-user 10":
+                return (0, "User 10 stopped\n", "")
+            if cmd == "am get-started-user-state 10":
+                return (0, "STOPPED\n", "")
+            return (0, "", "")
+
+        adb = _FakeAdb(handler)
+        res = container.stop_user(adb, 10, timeout_s=3.0)
+        self.assertTrue(res["switched_to_owner"])
+        self.assertTrue(res["foreground_clear"])
+        self.assertEqual(res["rc"], 0)
+        self.assertIn("am switch-user 0", adb.calls)
+        self.assertIn("am stop-user 10", adb.calls)
+
+    def test_remove_user_retries_transient_failure(self):
+        attempts = {"rm": 0}
+
+        def handler(cmd, calls):
+            if cmd == "pm remove-user 10":
+                attempts["rm"] += 1
+                if attempts["rm"] == 1:
+                    return (1, "Error: couldn't remove user id 10\n", "")
+                return (0, "Success: removed user\n", "")
+            if cmd == "pm list users":
+                if attempts["rm"] < 2:
+                    return (0, "Users:\n\tUserInfo{0:Owner:4c13} running\n\tUserInfo{10:bh-off:410}\n", "")
+                return (0, "Users:\n\tUserInfo{0:Owner:4c13} running\n", "")
+            return (0, "", "")
+
+        adb = _FakeAdb(handler)
+        res = container.remove_user(adb, 10, retries=3, delay_s=0.05)
+        self.assertTrue(res["removed"])
+        self.assertIn("Success", res["output"])
+        self.assertEqual(attempts["rm"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
