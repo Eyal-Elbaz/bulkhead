@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bulkhead</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <h1 data-region="title">Bulkhead</h1>
+        </div>
+        <div class="conn" id="conn-pill">
+          <span class="dot" id="conn-dot"></span>
+          <span id="conn-text">…</span>
+        </div>
+      </header>
+
+      <nav class="tabs" id="tabs" role="tablist"></nav>
+
+      <main class="panels">
+        <section class="panel" id="panel-workspaces" data-panel="workspaces"></section>
+        <section class="panel" id="panel-containers" data-panel="containers" hidden></section>
+        <section class="panel" id="panel-logs" data-panel="logs" hidden></section>
+        <section class="panel" id="panel-doctor" data-panel="doctor" hidden></section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
