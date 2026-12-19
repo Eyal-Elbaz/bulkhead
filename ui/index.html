@@ -4,13 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Bulkhead</title>
+    <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <div id="app">
       <header class="topbar">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <h1 data-region="title">Bulkhead</h1>
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 5.5h16v13H4zM8 5.5v13m8-13v13M4 12h16" />
+            </svg>
+          </span>
+          <div class="brand-copy">
+            <h1 data-region="title">Bulkhead</h1>
+            <p id="app-tagline"></p>
+          </div>
         </div>
         <div class="conn" id="conn-pill">
           <span class="dot" id="conn-dot"></span>
@@ -18,14 +26,32 @@
         </div>
       </header>
 
-      <nav class="tabs" id="tabs" role="tablist"></nav>
+      <div class="app-layout">
+        <aside class="sidebar">
+          <p class="nav-label">Workspace</p>
+          <nav class="tabs" id="tabs" role="tablist" aria-label="Bulkhead sections"></nav>
+          <div class="sidebar-footer">
+            <span class="sidebar-footer-mark" aria-hidden="true"></span>
+            <span>LOCAL CONTROL PLANE</span>
+          </div>
+        </aside>
 
-      <main class="panels">
-        <section class="panel" id="panel-workspaces" data-panel="workspaces"></section>
-        <section class="panel" id="panel-containers" data-panel="containers" hidden></section>
-        <section class="panel" id="panel-logs" data-panel="logs" hidden></section>
-        <section class="panel" id="panel-doctor" data-panel="doctor" hidden></section>
-      </main>
+        <main class="main-content">
+          <header class="page-heading">
+            <div>
+              <h2 id="page-title"></h2>
+              <p id="page-description"></p>
+            </div>
+            <span class="local-badge"><span aria-hidden="true"></span>LOCAL</span>
+          </header>
+          <div class="panels">
+            <section class="panel" id="panel-workspaces" data-panel="workspaces" role="tabpanel"></section>
+            <section class="panel" id="panel-containers" data-panel="containers" role="tabpanel" hidden></section>
+            <section class="panel" id="panel-logs" data-panel="logs" role="tabpanel" hidden></section>
+            <section class="panel" id="panel-doctor" data-panel="doctor" role="tabpanel" hidden></section>
+          </div>
+        </main>
+      </div>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

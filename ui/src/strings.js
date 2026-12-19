@@ -19,6 +19,7 @@ const STRINGS = {
     failed: "failed",
   },
   tabs: {
+    group: "Workspace",
     workspaces: "Workspaces",
     containers: "Containers",
     logs: "Logs",
@@ -26,6 +27,7 @@ const STRINGS = {
   },
   ws: {
     heading: "Workspaces (AVDs)",
+    description: "Monitor connected devices, emulator capacity, and configured workspaces.",
     ramMeter: "Host RAM",
     ramAvailable: "available of",
     maxParallel: "max parallel AVDs",
@@ -33,8 +35,14 @@ const STRINGS = {
     devices: "Devices",
     noDevices: "No online devices. Start an emulator with `bulkhead ws up <ws>` or boot wa-lab.",
     configured: "Configured workspaces",
+    availableAvds: "Available AVDs",
+    availableAvdsHint: "Start any installed emulator, including AVDs not yet configured as workspaces.",
+    avdOnDisk: "installed",
+    allAvdsConfigured: "All installed AVDs are already listed as configured workspaces.",
+    noAvds: "No AVDs found. Check the Android SDK path in Doctor.",
+    boot: "Boot AVD",
     avdsOnDisk: "AVDs on disk",
-    up: "Up",
+    up: "Boot",
     down: "Down",
     typeRe: "RE / rooted",
     typePersonal: "Personal / Play",
@@ -42,6 +50,7 @@ const STRINGS = {
   },
   ct: {
     heading: "Containers (secondary users)",
+    description: "Create isolated Android users and manage their apps and network access.",
     device: "Device",
     user: "user",
     create: "Create",
@@ -66,11 +75,13 @@ const STRINGS = {
   },
   logs: {
     heading: "Live log",
+    description: "Follow sidecar activity and recent operations in real time.",
     empty: "Actions and sidecar events will appear here.",
     clear: "Clear",
   },
   doctor: {
     heading: "Doctor / host limits",
+    description: "Check Android tooling, virtualization, and available host capacity.",
     run: "Run doctor",
     empty: "Run doctor to inspect SDK, KVM, RAM and computed AVD limits.",
     androidHome: "ANDROID_HOME",

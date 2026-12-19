@@ -80,12 +80,28 @@ const TABS = ["workspaces", "containers", "logs", "doctor"];
 function renderTabs() {
   const nav = $("#tabs");
   nav.innerHTML = TABS.map((id) =>
-    `<button class="tab" role="tab" id="tab-${id}" aria-selected="${state.tab === id}" data-tab="${id}">${ICONS[id] || ""}${esc(t("tabs." + id))}</button>`
+    `<button class="tab" role="tab" id="tab-${id}" aria-controls="panel-${id}" aria-selected="${state.tab === id}" data-tab="${id}">${ICONS[id] || ""}<span>${esc(t("tabs." + id))}</span></button>`
   ).join("");
   TABS.forEach((id) => {
     const p = document.getElementById("panel-" + id);
     if (p) p.hidden = state.tab !== id;
   });
+  const headingKey = {
+    workspaces: "ws.heading",
+    containers: "ct.heading",
+    logs: "logs.heading",
+    doctor: "doctor.heading",
+  }[state.tab];
+  const descriptionKey = {
+    workspaces: "ws.description",
+    containers: "ct.description",
+    logs: "logs.description",
+    doctor: "doctor.description",
+  }[state.tab];
+  $("#page-title").textContent = t(headingKey);
+  $("#page-description").textContent = t(descriptionKey);
+  const activeTab = document.getElementById("tab-" + state.tab);
+  if (activeTab) document.getElementById("panel-" + state.tab)?.setAttribute("aria-labelledby", activeTab.id);
 }
 document.addEventListener("click", (e) => {
   const tab = e.target.closest("[data-tab]");
@@ -106,6 +122,8 @@ function renderWorkspaces() {
   const cfgNames = ws?.workspaces || [];
   const wsDetails = ws?.workspace_details || {};
   const avds = ws?.avds || [];
+  const configuredAvds = new Set(cfgNames.map((name) => wsDetails[name]?.avd || name));
+  const availableAvds = avds.filter((name) => !configuredAvds.has(name));
   const online = new Set((ws?.online || []).filter(([, st]) => st === "device").map(([s]) => s));
 
   el.innerHTML = `
@@ -135,10 +153,21 @@ function renderWorkspaces() {
         const up = port != null && online.has("emulator-" + port);
         return `<li class="user-row"><span class="name">${esc(n)}</span>
           <span class="pill ${up ? "run" : ""}">${up ? esc(t("app.online")) : esc(t("app.offline"))}</span>
-          <button data-act="ws-up" data-name="${esc(n)}">${ICONS.play}${esc(t("ws.up"))}</button>
+          <button class="primary" data-act="ws-up" data-name="${esc(n)}">${ICONS.play}${esc(t("ws.up"))}</button>
           <button class="danger" data-act="ws-down" data-name="${esc(n)}">${ICONS.stop}${esc(t("ws.down"))}</button></li>`;
       }).join("")}</ul>` : `<p class="muted">—</p>`}
-      <p class="small" style="margin-block-start:10px">${esc(t("ws.avdsOnDisk"))}: ${avds.length ? avds.map(esc).join(", ") : "(none)"}</p>
+    </div>
+
+    <div class="card">
+      <h2>${esc(t("ws.availableAvds"))}</h2>
+      <p class="small">${esc(t("ws.availableAvdsHint"))}</p>
+      ${availableAvds.length
+        ? `<ul class="plain avd-list">${availableAvds.map((name) => `<li class="user-row avd-row">
+            <span class="name">${esc(name)}</span>
+            <span class="pill">${esc(t("ws.avdOnDisk"))}</span>
+            <button class="primary" data-act="ws-up" data-name="${esc(name)}">${ICONS.play}${esc(t("ws.boot"))}</button>
+          </li>`).join("")}</ul>`
+        : `<p class="muted">${avds.length ? esc(t("ws.allAvdsConfigured")) : esc(t("ws.noAvds"))}</p>`}
     </div>`;
 }
 
@@ -257,6 +286,8 @@ function doctorKv(d) {
 }
 
 // initial panel shells
+$("#app-tagline").textContent = t("app.tagline");
+$(".nav-label").textContent = t("tabs.group");
 renderTabs();
 renderWorkspaces();
 renderContainers();
@@ -291,7 +322,7 @@ document.addEventListener("click", async (ev) => {
     else if (a === "tab") { /* handled by tab listener */ }
     else if (a === "logs-clear") { state.logs = []; renderLogs(); }
     else if (a === "doctor-run") { await refreshDoctor(); logLine(t("doctor.run"), "ok"); }
-    else if (a === "ws-up") { await act("ws.up", { name: b.dataset.name }, `ws up ${b.dataset.name}`); }
+    else if (a === "ws-up") { await act("ws.up", { name: b.dataset.name, visible: true }, `ws up ${b.dataset.name}`); }
     else if (a === "ws-down") { await act("ws.down", { name: b.dataset.name }, `ws down ${b.dataset.name}`); }
     else if (a === "create") {
       const name = $("#new-cname")?.value?.trim();

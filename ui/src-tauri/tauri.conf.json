@@ -13,11 +13,11 @@
     "windows": [
       {
         "title": "Bulkhead",
-        "width": 1180,
-        "height": 820,
-        "minWidth": 920,
-        "minHeight": 620,
-        "theme": "Dark"
+        "width": 1080,
+        "height": 760,
+        "minWidth": 720,
+        "minHeight": 520,
+        "theme": "Light"
       }
     ],
     "security": {

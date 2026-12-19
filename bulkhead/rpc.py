@@ -41,7 +41,7 @@ _DEFAULTS: dict[str, Any] = dict(
     json=True, serial=None, config=None,
     target=None, package=None, spec=None,
     ephemeral=False, rm=False, image=None, net=None,
-    ws_action=None, ws_name=None, name=None,
+    ws_action=None, ws_name=None, name=None, visible=False,
     net_action=None, profile="direct", uid=None, host=None, port=None, confirm=False,
 )
 

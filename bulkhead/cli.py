@@ -147,12 +147,26 @@ def h_ws(args, cfg):
         if not name:
             raise AdbError("workspace name is required for `ws up`")
         wc = cfgmod.workspace(cfg, name)
+        home = cfgmod.android_home(cfg)
+        emu = find_emulator(home)
         if wc is None:
-            raise AdbError(f"unknown workspace: {name!r}")
-        avd = wc.get("avd") or name
-        port = int(wc.get("console_port") or 5554)
+            avds = workspace.list_avds(emu)
+            if name not in avds:
+                raise AdbError(f"unknown workspace or installed AVD: {name!r}")
+            avd = name
+            used_ports = {
+                int(item["console_port"])
+                for item in (cfg.get("workspaces", {}) or {}).values()
+                if isinstance(item, dict) and item.get("console_port") is not None
+            }
+            port = workspace.available_emulator_port(used_ports)
+        else:
+            avd = wc.get("avd") or name
+            port = int(wc.get("console_port") or 5554)
         logf = Path.home() / "android-lab" / "artifacts" / f"emulator-bulkhead-{avd}.log"
-        info = workspace.launch_detached(avd, port, logf)
+        info = workspace.launch_detached(
+            avd, port, logf, emu_path=emu, headless=not getattr(args, "visible", False)
+        )
         if getattr(args, "wait", False):
             ser = f"emulator-{port}"
             a = Adb(find_adb(cfgmod.android_home(cfg)), ser)

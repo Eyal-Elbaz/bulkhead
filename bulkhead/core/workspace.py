@@ -6,6 +6,7 @@ via the documented background command. Container operations target a running ser
 from __future__ import annotations
 
 import subprocess
+import socket
 from pathlib import Path
 from typing import Any
 
@@ -58,15 +59,37 @@ def emu_kill(adb: Adb) -> dict[str, Any]:
     return {"rc": rc, "output": (out + "\n" + err).strip()}
 
 
+def available_emulator_port(used_ports: set[int] | None = None) -> int:
+    """Choose an unused emulator console/ADB port pair."""
+    used = used_ports or set()
+    for port in range(5554, 5683, 2):
+        if port in used:
+            continue
+        probes: list[socket.socket] = []
+        try:
+            for candidate in (port, port + 1):
+                probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                probes.append(probe)
+                probe.bind(("127.0.0.1", candidate))
+        except OSError:
+            continue
+        finally:
+            for probe in probes:
+                probe.close()
+        return port
+    raise AdbError("no free emulator port pair is available (5554-5682)")
+
+
 def launch_detached(avd: str, port: int, logfile: Path,
-                    emu_path: str | None = None) -> dict[str, Any]:
+                    emu_path: str | None = None, headless: bool = True) -> dict[str, Any]:
     emu = emu_path or find_emulator()
     if not emu:
         raise AdbError("emulator binary not found; set ANDROID_HOME / install the emulator package")
     logfile.parent.mkdir(parents=True, exist_ok=True)
     lf = open(logfile, "ab")  # noqa: SIM115 (detached child outlives this handle on purpose)
-    args = [emu, "-avd", avd, "-port", str(port), "-no-window", "-no-snapshot",
-            "-no-boot-anim", "-no-audio"]
+    args = [emu, "-avd", avd, "-port", str(port), "-no-snapshot", "-no-boot-anim", "-no-audio"]
+    if headless:
+        args.append("-no-window")
     try:
         proc = subprocess.Popen(
             args, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT,
