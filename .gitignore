@@ -34,3 +34,6 @@ ui/src-tauri/target/
 # Editor / OS
 .DS_Store
 *.swp
+
+# Command Code local agent/session state
+.commandcode/
