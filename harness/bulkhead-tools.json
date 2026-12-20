@@ -1,0 +1,38 @@
+{
+  "name": "bulkhead",
+  "version": "0.1.0",
+  "description": "Android workspace/container manager: rooted RE AVD + isolated secondary-user containers, Frida, per-container network profiles, APK upload/install. Harness-agnostic tool descriptor for agent/skill export.",
+  "transport": {
+    "cli": "python3 -m bulkhead <command> [--json]",
+    "rpc": "cd <repo> && python3 -m bulkhead rpc   (newline-delimited JSON-RPC on stdin/stdout; PYTHONPATH=<repo>)",
+    "tauri": "invoke('rpc', { method, params }) from the Bulkhead webview; Rust sidecar spawns the same rpc process",
+    "request": "{\"id\": <number>, \"method\": \"<tool>\", \"params\": { ... }}",
+    "response": "{\"id\": <number>, \"result\": { ... }} | {\"id\": <number>, \"error\": {\"message\": \"...\"}}"
+  },
+  "safety": [
+    "Never install, launch, register, or modify WhatsApp (com.whatsapp / w4b); no com.whatsapp DenyList scope.",
+    "Do not bypass app/server controls or use real personal accounts; dedicated test identity only where a human logs in.",
+    "The host emulator process is never run under sudo; guest `adb root` / Magisk su inside the userdebug AVD is the separate established mechanism.",
+    "Root/Frida/Magisk are device-wide: the AVD/workspace is the real isolation boundary; secondary users isolate data/accounts/UIDs, not root.",
+    "Fail closed: offline/proxy profiles are not launched unless live iptables owner rules are confirmed; direct profile is the unrestricted lab mode.",
+    "Tear down test containers and the emulator only when the operator/session is done; the GUI may leave the workspace running."
+  ],
+  "tools": [
+    { "name": "doctor", "summary": "Host/SDK/KVM/RAM checks and computed AVD limits.", "params": {} },
+    { "name": "ps", "summary": "List online devices, workspaces, and secondary-user containers.", "params": {} },
+    { "name": "ws.list", "summary": "Configured workspaces, AVDs on disk, online serials.", "params": {} },
+    { "name": "ws.up", "summary": "Launch a workspace AVD detached (cold boot ~10-25s; then adb root is required for container create).", "params": { "name": "workspace key, e.g. re-lab" } },
+    { "name": "ws.down", "summary": "Power down a workspace AVD (adb emu kill).", "params": { "name": "workspace key" } },
+    { "name": "create", "summary": "Create a container (secondary Android user bh-<name>).", "params": { "target": "<ws>/<container> or <container>", "net": "direct|offline|proxy (optional, persisted)", "ephemeral": "bool (optional)" } },
+    { "name": "rm", "summary": "Remove a container and its Android user.", "params": { "target": "<ws>/<container>" } },
+    { "name": "stop", "summary": "Stop a container's Android user (switch to owner first).", "params": { "target": "<ws>/<container>" } },
+    { "name": "run", "summary": "Start+switch user and launch an app package in a container.", "params": { "target": "<ws>/<container>", "package": "e.g. com.android.settings", "rm": "bool ephemeral (optional)" } },
+    { "name": "add-app", "summary": "Enable an installed package, or upload+install a host APK into a container (adb install then pm install-existing --user <uid>).", "params": { "target": "<ws>/<container>", "spec": "installed:<pkg> | <pkg> | /abs/path/app.apk" } },
+    { "name": "net.plan", "summary": "Generate iptables owner-match commands for a profile without applying.", "params": { "uid": "Android user id", "profile": "direct|offline|proxy", "host": "proxy host (proxy)", "port": "proxy port (proxy)" } },
+    { "name": "net.apply", "summary": "Apply a network profile (root iptables); requires confirm=true for offline/proxy.", "params": { "target": "<ws>/<container> or uid", "profile": "offline|direct|proxy", "confirm": "true to mutate", "host": "proxy host", "port": "proxy port" } },
+    { "name": "net.status", "summary": "Read live bh_out chain counters/rules.", "params": { "target": "<ws>/<container>" } },
+    { "name": "net.verify", "summary": "Generate real app-UID traffic (monkey+VIEW) and assert offline REJECT vs sibling RETURN counters.", "params": { "target": "offline container", "sibling": "direct control container (optional)", "package": "traffic app, default com.android.settings" } },
+    { "name": "net.reconcile", "summary": "Post-boot/ws-up: re-create bh_out and re-apply offline rules for all state.json offline containers.", "params": {} },
+    { "name": "rpc", "summary": "Start the JSON-lines sidecar server (stdin/stdout); used by the Tauri shell and harness bridges.", "params": {} }
+  ]
+}
