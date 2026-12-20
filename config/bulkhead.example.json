@@ -23,7 +23,7 @@
   "workspaces": {
     "re-lab": {
       "type": "re",
-      "avd": "wa-lab",
+      "avd": "bh-research",
       "system_image": "system-images;android-35;google_apis;x86_64",
       "console_port": 5554,
       "tools": { "frida": true, "system_ca": "~/certs/proxy-ca.pem" },
